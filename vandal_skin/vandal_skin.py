@@ -8,8 +8,8 @@ The model is made 1:1 from the concept, not re-imagined:
   * the left flank is painted with the side view's own pixels, the right flank with the
     opposite view (mirrored and registered); the glowing areas of the painting emit light
 
-Rig bones: root > gun > mag, flash, fx_ring > fx1..fx3. Four actions for game export:
-    Vandal_Idle, Vandal_Shoot, Vandal_Reload, Vandal_Inspect
+Rig bones: root > gun > mag, flash, fx_ring > fx1..fx3. Five actions for game export:
+    Vandal_Equip, Vandal_Idle, Vandal_Shoot, Vandal_Reload, Vandal_Inspect
 plus a first-person showcase that plays them back to back (NLA) with procedural sound.
 
     blender -b -P vandal_skin.py -- --save vandal_skin.blend
@@ -56,7 +56,7 @@ def parse_args():
     p.add_argument("--encode-only", action="store_true", help="skip rendering, just encode existing frames")
     p.add_argument("--still", nargs=2, metavar=("FRAME", "PATH"), help="render one showcase frame")
     p.add_argument("--sheet", help="render the turnaround views into this folder")
-    p.add_argument("--export-glb", help="export mesh + rig + the four actions as glTF binary")
+    p.add_argument("--export-glb", help="export mesh + rig + the five actions as glTF binary")
     p.add_argument("--threads", type=int, default=0)
     return p.parse_known_args(argv)[0]
 
@@ -444,6 +444,25 @@ def cam_vec(dx, dy, dz):
     return tuple(right * dx + fwd * dy + up * dz)
 
 
+def make_equip(rig):
+    """Draw: the rifle swings up from below-right, the crystals ignite and the shards fly out."""
+    c = Clip(rig, "Vandal_Equip", 40)
+    c.key("gun", 1, loc=cam_vec(0.10, -0.08, -0.32), rot=(-35, 25, -20), interp="CUBIC", easing="EASE_OUT")
+    c.key("gun", 14, loc=cam_vec(0.01, 0.0, 0.015), rot=(8, -6, 3))
+    c.key("gun", 20, loc=cam_vec(0.0, 0.0, -0.004), rot=(-3, 2, -1))
+    c.key("gun", 27, loc=(0, 0, 0), rot=(0, 0, 0))
+    c.key("fx_ring", 1, rot=(0, 0, 0), scale=0.05)
+    c.key("fx_ring", 13, rot=(0, 0, 0), scale=0.05, interp="CUBIC", easing="EASE_OUT")
+    c.key("fx_ring", 22, rot=(200, 0, 0), scale=1.25)
+    c.key("fx_ring", 34, rot=(360, 0, 0), scale=1.0)
+    c.key("fx_ring", 40, rot=(360, 0, 0), scale=1.0)
+    for f, v in ((1, 0.0), (12, 0.15), (16, 3.2), (30, 1.0)):
+        c.glow(f, v)
+    for f, k in ((1, "whoosh"), (14, "settle"), (16, "shimmer")):
+        c.event(f, k)
+    return c
+
+
 def make_idle(rig):
     c = Clip(rig, "Vandal_Idle", 31)
     c.key("gun", 16, loc=(0, 0, -0.0025), rot=(0.4, 0.5, 0.15))
@@ -551,13 +570,13 @@ def make_inspect(rig):
 
 
 def build_animation(rig):
-    clips = {"idle": make_idle(rig), "shoot": make_shoot(rig), "reload": make_reload(rig),
-             "inspect": make_inspect(rig)}
+    clips = {"equip": make_equip(rig), "idle": make_idle(rig), "shoot": make_shoot(rig),
+             "reload": make_reload(rig), "inspect": make_inspect(rig)}
     ad = rig.animation_data
     ad.action = None
     for pb in rig.pose.bones:
         pb.location, pb.rotation_euler, pb.scale = (0, 0, 0), (0, 0, 0), (1, 1, 1)
-    order = ["idle", "shoot", "idle", "reload", "idle", "inspect", "idle"]
+    order = ["equip", "idle", "shoot", "idle", "reload", "idle", "inspect", "idle"]
     track = ad.nla_tracks.new()
     track.name = "Showcase"
     start, timeline, sfx = 1, [], []
@@ -992,12 +1011,43 @@ def build(args):
     return scene, rig, coll, body, timeline, sfx, end
 
 
+def setup_user_render(scene, sfx, end, out_dir):
+    """Make the saved .blend render the finished video with F12-animation (Ctrl+F12):
+    1080p EEVEE, H.264 + AAC into //renders/, soundtrack packed into the sequencer."""
+    os.makedirs(os.path.join(out_dir, "renders"), exist_ok=True)
+    wav = os.path.join(out_dir, "renders", "vandal_showcase_audio.wav")
+    synth_audio(sfx, end, wav)
+    se = scene.sequence_editor_create()
+    strips = se.strips if hasattr(se, "strips") else se.sequences
+    snd = strips.new_sound("Soundtrack", wav, 1, 1)
+    snd.sound.pack()
+    r = scene.render
+    r.resolution_x, r.resolution_y, r.resolution_percentage = 1920, 1080, 100
+    if r.engine.startswith("BLENDER_EEVEE"):
+        scene.eevee.taa_render_samples = 64
+    else:
+        scene.cycles.samples = 128
+    im = r.image_settings
+    if hasattr(im, "media_type"):
+        im.media_type = "VIDEO"
+    im.file_format = "FFMPEG"
+    ff = r.ffmpeg
+    ff.format, ff.codec = "MPEG4", "H264"
+    ff.constant_rate_factor = "HIGH"
+    ff.ffmpeg_preset = "GOOD"
+    ff.audio_codec, ff.audio_bitrate, ff.audio_channels, ff.audio_mixrate = "AAC", 192, "STEREO", SR
+    r.filepath = "//renders/vandal_showcase.mp4"
+    r.use_file_extension = False
+    scene.frame_start, scene.frame_end = 1, end
+
+
 def main():
     args = parse_args()
     scene, rig, coll, body, timeline, sfx, end = build(args)
     if args.save:
         p = os.path.abspath(args.save)
-        bpy.ops.file.pack_all()          # textures travel inside the .blend
+        setup_user_render(scene, sfx, end, os.path.dirname(p))
+        bpy.ops.file.pack_all()          # textures and the soundtrack travel inside the .blend
         bpy.ops.wm.save_as_mainfile(filepath=p, compress=True)
         log("saved", p)
     if args.still:
