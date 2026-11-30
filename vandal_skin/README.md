@@ -13,7 +13,7 @@
 | reload | [`renders/vandal_showcase_reload.mp4`](renders/vandal_showcase_reload.mp4) | cant the rifle, mag drops out, a fresh mag rises and seats (the gun dips), wind-up, then a crystal "charge" jolt and glow surge |
 | inspect | [`renders/vandal_showcase_inspect.mp4`](renders/vandal_showcase_inspect.mp4) | the rifle is presented on its left flank, barrel-rolls to the right flank while the floating crystals orbit out and flare, then rolls home |
 
-![Perspective render](renders/sheet/perspective.png)
+![Perspective render, camera matched to the concept's perspective panel](renders/perspective_matched.png)
 
 ## How it is made "1:1"
 
