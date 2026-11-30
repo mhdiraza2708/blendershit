@@ -8,3 +8,6 @@ renders/*.log
 !iphone18_pro/*.blend
 iphone18_pro/renders/*_frames/
 iphone18_pro/renders/*.log
+!vandal_skin/*.blend
+vandal_skin/renders/*_frames/
+vandal_skin/renders/*.wav
