@@ -32,10 +32,24 @@ OPP = (15, 365, 1035, 590)
 TOP = (1410, 55, 1520, 600)
 THR = 11.0                       # colour distance from the backdrop that counts as "gun"
 GUN_LENGTH_M = 0.95              # muzzle tip to butt plate
-GRID = 10                        # interior vertex spacing, px
-EDGE_STEP = 5                    # spacing of vertices placed on painted facet edges, px
+GRID = 12                        # interior vertex spacing, px (big flat faces)
 EDGE0_M = 0.0018                 # half-thickness right at the outline
-BEVEL = 0.85                     # depth gained per metre inwards from the outline
+CHAMFER = 2.2                    # depth gained per metre inwards: a steep, narrow chamfer
+PLATE_RAISE_M = 0.002            # silver armour plates stand proud of the body
+WALL = 0.55                      # outline wall height as a fraction of the part's half-width
+
+# Hand-set solid thickness (half-width, metres) per part of the gun, side-crop pixel regions.
+# Later entries override earlier ones. Thin features (crystal spikes, fins) never reach their
+# cap, so the chamfer meets itself and they become sharp ridges.
+REGIONS = [
+    ([(0, 0), (1010, 0), (1010, 215), (0, 215)], 0.022),                      # receiver default
+    ([(0, 0), (115, 0), (115, 215), (0, 215)], 0.010),                        # muzzle spike
+    ([(115, 0), (430, 0), (430, 215), (115, 215)], 0.015),                    # handguard + barrel
+    ([(770, 0), (1010, 0), (1010, 215), (770, 215)], 0.021),                  # stock wedge
+    ([(720, 108), (800, 108), (800, 215), (700, 215)], 0.015),                # pistol grip
+    ([(600, 104), (720, 104), (720, 160), (600, 160)], 0.006),                # trigger guard
+]
+PART_HW = {"mag": 0.0135, "fx": 0.005}
 
 # Hand-placed cuts in side-crop pixel coords (the painting fuses these to the body)
 MAG_POLY = [(523, 111), (576, 111), (534, 215), (438, 215), (449, 200)]
@@ -144,46 +158,65 @@ def top_halfwidth(im, side_mask):
     return prof
 
 
-def triangulate(mask, img, name):
-    """Vertices on the outline, on painted facet edges and on a grid; Delaunay; keep inside."""
-    pts = []
-    disk = lambda r: cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))
-    # outline, plus a second ring 3 px inside it: the bevel becomes one clean strip
-    for m, step in ((mask, 4.0), (cv2.erode(mask, disk(3)), 5.0)):
-        cnts, _ = cv2.findContours(m, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_NONE)
-        for c in cnts:
-            if len(c) < 8:
-                continue
-            c = cv2.approxPolyDP(c, 1.6, True)[:, 0, :].astype(np.float32)
-            for i in range(len(c)):
-                p, q = c[i], c[(i + 1) % len(c)]
-                n = max(1, int(np.ceil(np.linalg.norm(q - p) / step)))
-                for k in range(n):
-                    pts.append(p + (q - p) * k / n)
-    inner = cv2.erode(mask, disk(6))
-    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-    edges = cv2.Canny(cv2.GaussianBlur(gray, (5, 5), 0), 55, 140)
-    edges[inner == 0] = 0
-    # keep only long painted facet lines, not texture noise
-    n, lab, st, _ = cv2.connectedComponentsWithStats(edges, 8)
+def disk(r):
+    return cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))
+
+
+def ring_points(m, step, out):
+    cnts, _ = cv2.findContours(m.astype(np.uint8), cv2.RETR_CCOMP, cv2.CHAIN_APPROX_NONE)
+    for c in cnts:
+        if len(c) < 8:
+            continue
+        c = cv2.approxPolyDP(c, 1.3, True)[:, 0, :].astype(np.float32)
+        for i in range(len(c)):
+            p, q = c[i], c[(i + 1) % len(c)]
+            n = max(1, int(np.ceil(np.linalg.norm(q - p) / step)))
+            for k in range(n):
+                out.append(p + (q - p) * k / n)
+
+
+def plate_mask(img, part):
+    """Silver armour plates painted on a flank: bright, low-saturation areas."""
+    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV).astype(np.float32)
+    m = ((hsv[..., 1] < 0.30 * 255) & (hsv[..., 2] > 0.50 * 255)).astype(np.uint8)
+    m = cv2.morphologyEx(m, cv2.MORPH_OPEN, disk(1))
+    m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, disk(2))
+    m &= cv2.erode(part, disk(2))
+    n, lab, st, _ = cv2.connectedComponentsWithStats(m, 8)
     for i in range(1, n):
-        if max(st[i, 2], st[i, 3]) < 14:
-            edges[lab == i] = 0
-    ey, ex = np.nonzero(edges)
-    seen = set()
-    for x, y in zip(ex, ey):
-        k = (x // EDGE_STEP, y // EDGE_STEP)
-        if k not in seen:
-            seen.add(k)
-            pts.append(np.array([x, y], np.float32))
+        if st[i, 4] < 45:
+            m[lab == i] = 0
+    return m
+
+
+def solid_depth(part, hw_map, plates, m_per_px):
+    """Flat-sided solid: a steep chamfer from the outline up to the part's half-width,
+    plus raised plates. Returns per-pixel depth (metres) and the chamfer-top mask."""
+    dist = ndimage.distance_transform_edt(cv2.dilate(part, np.ones((2, 2), np.uint8)))
+    # Solid parts get real side walls (flat faces all round the outline, like the concept's
+    # broad top planes and butt face). Thin features - local half-thickness only a few px -
+    # keep a low wall, so spikes and fins still come to a ridge.
+    rloc = ndimage.maximum_filter(dist, size=15) * m_per_px
+    wall = np.maximum(np.minimum(WALL * hw_map, 0.6 * rloc), EDGE0_M)
+    ramp = wall + CHAMFER * np.maximum(dist - 1.0, 0.0) * m_per_px
+    top = ramp >= hw_map
+    d = np.minimum(ramp, hw_map) + PLATE_RAISE_M * plates
+    return d, top.astype(np.uint8) & part
+
+
+def triangulate(mask, rings_from, name):
+    """Vertices on the outline, the chamfer line, the plate edges and a sparse grid."""
+    pts = []
+    ring_points(mask, 4.0, pts)
+    for m in rings_from:
+        ring_points(m, 4.0, pts)
+    inner = cv2.erode(mask, disk(4))
     for y in range(GRID // 2, mask.shape[0], GRID):
         for x in range(GRID // 2 + (y // GRID % 2) * GRID // 2, mask.shape[1], GRID):
-            k = (x // EDGE_STEP, y // EDGE_STEP)
-            if inner[y, x] and k not in seen:
-                seen.add(k)
+            if inner[y, x]:
                 pts.append(np.array([x, y], np.float32))
     P = np.array(pts, np.float32)
-    P = np.unique(np.round(P * 4) / 4, axis=0)
+    P = np.unique(np.round(P * 2) / 2, axis=0)
     tri = Delaunay(P)
     H, W = mask.shape
     soft = cv2.dilate(mask, np.ones((2, 2), np.uint8))
@@ -203,6 +236,13 @@ def triangulate(mask, img, name):
     remap[used] = np.arange(len(used))
     print(f"  {name}: {len(used)} verts, {len(keep)} tris")
     return P[used], remap[keep]
+
+
+def sample(img, V):
+    H, W = img.shape[:2]
+    xi = np.clip(np.round(V[:, 0]).astype(int), 0, W - 1)
+    yi = np.clip(np.round(V[:, 1]).astype(int), 0, H - 1)
+    return img[yi, xi]
 
 
 def main():
@@ -244,26 +284,34 @@ def main():
     m_per_px = GUN_LENGTH_M / (cols.max() - cols.min())
     hw = top_halfwidth(im, side_mask)
 
+    hw_map = np.zeros((H, W), np.float32)
+    for poly, v in REGIONS:
+        cv2.fillPoly(hw_map, [np.array(poly, np.int32)], float(v))
+    hw_map = cv2.GaussianBlur(hw_map, (0, 0), 1.5)
+
     parts = []
     specs = [("body", body, "gun"), ("mag", mag, "mag")] + \
             [(f"fx{i + 1}", m, f"fx{i + 1}") for i, m in enumerate(shards)]
     for name, m, bone in specs:
-        V, T = triangulate(m, side, name)
-        dist = ndimage.distance_transform_edt(cv2.dilate(m, np.ones((2, 2), np.uint8)))
-        dist = ndimage.gaussian_filter(dist, 1.2)
-        depth = []
-        for x, y in V:
-            xi, yi = int(min(max(round(x), 0), W - 1)), int(min(max(round(y), 0), H - 1))
-            d = EDGE0_M + BEVEL * max(dist[yi, xi] - 1.0, 0.0) * m_per_px
-            cap = hw[xi] if bone in ("gun", "mag") else 0.005
-            if bone == "mag":
-                cap = min(cap, 0.014)
-            depth.append(min(d, max(cap, EDGE0_M * 1.5)))
+        hwm = hw_map if bone == "gun" else np.full((H, W), PART_HW["mag" if bone == "mag" else "fx"], np.float32)
+        is_fx = bone.startswith("fx")
+        pl = np.zeros_like(m) if is_fx else plate_mask(side_tex, m)
+        pr = np.zeros_like(m) if is_fx else plate_mask(opp_tex, m)
+        dl, top = solid_depth(m, hwm, pl, m_per_px)
+        dr, _ = solid_depth(m, hwm, pr, m_per_px)
+        rings = [top]
+        for pm in (pl, pr):
+            if pm.any():
+                rings += [pm, cv2.dilate(pm, disk(2)) & m]
+        V, T = triangulate(m, rings, name)
         ys, xs = np.nonzero(m)
         parts.append({"name": name, "bone": bone, "verts": V.round(2).tolist(), "tris": T.tolist(),
-                      "depth": [round(float(d), 5) for d in depth],
+                      "depth_l": [round(float(d), 5) for d in sample(dl, V)],
+                      "depth_r": [round(float(d), 5) for d in sample(dr, V)],
                       "centroid": [float(xs.mean()), float(ys.mean())],
                       "bbox": [int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max())]})
+        if bone == "gun":
+            dbg_plates = (pl, pr)
 
     # landmarks (pixel coords in the side crop)
     bys, bxs = np.nonzero(body)
@@ -288,6 +336,7 @@ def main():
         json.dump(data, f)
     # debug overlay
     dbg = (side * 0.55).astype(np.uint8)
+    dbg[dbg_plates[0] > 0] = (dbg[dbg_plates[0] > 0] * 0.5 + np.array([60, 60, 200]) * 0.5).astype(np.uint8)
     for p in parts:
         V = np.array(p["verts"])
         col = (0, 255, 0) if p["bone"] == "gun" else (0, 200, 255) if p["bone"] == "mag" else (255, 120, 255)

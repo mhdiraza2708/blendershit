@@ -25,12 +25,17 @@ The goal was to match the concept sheet, not to re-imagine it. So instead of eye
 - **Parts**: the magazine and the three floating crystals are cut out with hand-placed polygons
   so they can move. The painting fuses them to the body. A soft drop shadow beside the magazine
   is cut away.
-- **Facets**: the outline, a bevel ring 3 px inside it, the *painted facet lines* (Canny edges,
-  short ones dropped) and a sparse grid are triangulated. So the mesh's edges follow the panel
-  lines the artist painted.
-- **Depth**: each vertex is pushed out by a bevel that grows inwards from the outline, capped at
-  the half-width that the *top view* shows at that point along the gun. The result is flat-shaded,
-  so every triangle is a facet.
+- **Solids (the hand-modelled part)**: each part of the gun has a thickness set by hand in
+  `REGIONS`: muzzle spike 2 cm, handguard 3 cm, receiver 4.4 cm, stock 4.2 cm, grip 3 cm,
+  magazine 2.7 cm. The sizes are checked against the top view. Each part is a flat-sided solid:
+  straight side walls all round the outline (55 % of its thickness), then one steep, narrow
+  chamfer up to a flat side face. Thin features such as the crystal spikes, fins and sights never
+  reach their cap, so the chamfers meet and they become sharp ridges.
+- **Raised plates**: the silver armour plates painted on each flank stand 2 mm proud, with crisp
+  step edges along the painted plate outlines. The right flank's plates follow the opposite view.
+- **Topology**: vertices sit only on the outline, the chamfer line, the plate edges (inside and
+  outside, for a sharp step) and a sparse 12 px grid. Big faces stay flat. Flat shading makes
+  every triangle a facet.
 - **Surface**: the left flank is textured with the side view's own pixels. The right flank uses
   the *opposite view*, mirrored and registered onto the side view (affine ECC fit, silhouette
   IoU 0.91). The glowing purple areas of the painting are extracted as an emission map that the

@@ -121,9 +121,11 @@ def build_traced_mesh(name, mats, coll):
         if bone not in groups:
             groups.append(bone)
         gi = groups.index(bone)
-        V, D, T = p["verts"], p["depth"], p["tris"]
-        L = [bm.verts.new(px2w(x, y, d)) for (x, y), d in zip(V, D)]
-        R = [bm.verts.new(px2w(x, y, -d)) for (x, y), d in zip(V, D)]
+        V, T = p["verts"], p["tris"]
+        DL = p.get("depth_l", p.get("depth"))
+        DR = p.get("depth_r", DL)             # right flank: raised plates follow the opposite view
+        L = [bm.verts.new(px2w(x, y, d)) for (x, y), d in zip(V, DL)]
+        R = [bm.verts.new(px2w(x, y, -d)) for (x, y), d in zip(V, DR)]
         for v in L + R:
             v[dl][gi] = 1.0
         uv = [((x + 0.5) / W, 1.0 - (y + 0.5) / H) for x, y in V]
