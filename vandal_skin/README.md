@@ -6,25 +6,49 @@
 
 ## Render the video on your machine
 
+![First-person preview, mid-burst](renders/pov_preview.png)
+
+*One preview frame (720p, low samples), mid-burst. The full video is yours to render.*
+
 `vandal_skin.blend` is set up to render the finished showcase with sound. It's self-contained:
 textures and the soundtrack are packed inside.
 
 1. Open `vandal_skin.blend` in Blender 4.2+ (made with 4.5 LTS).
 2. Press **Ctrl+F12** (Render → Render Animation).
-3. You get `renders/vandal_showcase.mp4` next to the .blend: 1920 × 1080, 30 fps, 462 frames
-   (15.4 s), EEVEE at 64 samples, H.264 + AAC.
+3. You get `renders/vandal_showcase.mp4` next to the .blend: 1920 × 1080, **60 fps**, 916 frames
+   (15.3 s), EEVEE at 64 samples with volumetric haze and depth of field, H.264 + AAC.
 
-To make it faster or nicer, change *Output Properties → Resolution %* or *Render Properties →
-Samples* first. To render a single animation, set the frame range to its markers on the timeline:
+It's heavier than a plain turntable because of the haze, depth of field and particles. To speed it
+up, lower *Output Properties → Resolution %* or *Render Properties → Samples*. To render one
+animation, set the frame range to its markers on the timeline:
 
 | animation | showcase frames | what happens |
 |---|---|---|
-| equip | 1–40 | the rifle swings up from below-right, the crystals ignite, the floating shards fly out into place |
-| shoot | 72–127 | 12-round burst at ~10 rounds/s: kick, muzzle climb, crystal muzzle flash, the crystals pulse with every shot |
-| reload | 159–250 | cant the rifle, mag drops out, a fresh mag rises and seats (the gun dips), wind-up, then a crystal "charge" jolt and glow surge |
-| inspect | 282–431 | the rifle is presented on its left flank, barrel-rolls to the right flank while the floating crystals orbit out and flare, then rolls home |
+| equip | 1–79 | the rifle swings up from below-right, the left hand comes in to the handguard, the crystals ignite with a burst of shards |
+| shoot | 141–251 | 12-round burst at ~10 rounds/s: smooth muzzle climb, per-shot kick and camera recoil, crystal muzzle flash, sparks, tracers, crystal casings ejected right and tinkling on the floor |
+| reload | 313–495 | cant the rifle; the left hand pulls the mag and drops it (it thuds off-screen), brings a fresh one and slaps it home (dust burst); wind-up, then a crystal "charge" jolt with a shard burst |
+| inspect | 557–855 | the left hand lets go; the right hand presents the left flank, barrel-rolls to the right flank while the floating crystals orbit out, flare and leave sparkle trails, then rolls home |
 
 Idle (breathing sway) fills the gaps between them.
+
+### What's in the showcase scene
+
+- **POV**: 20 mm lens (wide, like a game's viewmodel FOV). The camera and the whole rig hang off one
+  eye empty (`CamRig`), so per-shot recoil and the slow handheld sway (noise modifiers) move the
+  world, the way a first-person view does.
+- **Hands (reference)**: low-poly gloves and sleeves in the gun's faceted style, on their own bones
+  (`hand_r` on the grip, `hand_l` on the handguard). The left hand does the reload and lets go
+  for the inspect.
+- **Environment**: an original stylised firing-range hall. Reflective floor with a glowing grid,
+  pillars with purple trim, ceiling light strips, crystal-marked targets, a glowing crystal sign at
+  the end, and volumetric haze.
+- **Lights**: area lights in the ceiling strips, a purple back glow, a muzzle-flash light driven by
+  the flash bone, and three crystal lights on the gun that pulse with `Vandal_Rig["glow"]`.
+- **VFX (particles)**: muzzle sparks, tracers, crystal casings, dust when the mag seats, shard
+  bursts on ignite / charge / inspect flare, sparkle trails, and floating motes.
+- **Sound** (generated, packed): layered gunshot (transient, crack, body, sub-bass, crystal ring,
+  mechanism), casing tinkles, reload foley, crystal charge and ignite sweeps, cloth, room tone,
+  and a generated room reverb.
 
 ![Perspective render, camera matched to the concept's perspective panel](renders/perspective_matched.png)
 
@@ -70,12 +94,12 @@ Scale: 0.95 m muzzle to butt, which works out to 0.97 mm per concept pixel.
 
 ## Rig and animations
 
-`Vandal_Rig` bones: `root › gun › mag, flash, fx_ring › fx1..fx3`. The custom property
+`Vandal_Rig` bones: `root › gun › mag, flash, hand_r, hand_l, fx_ring › fx1..fx3`. The custom property
 `Vandal_Rig["glow"]` drives all crystal emission (1 = rest).
 
-| action | frames @30 fps | notes |
+| action | frames (authored @30, played @60) | notes |
 |---|---|---|
-| `Vandal_Equip` | 40 | draw: swing up, crystals ignite (`glow` 0 → 3.2 → 1), shards fly out |
+| `Vandal_Equip` | 40 → 79 @60 | draw: swing up, left hand arrives, crystals ignite (`glow` 0 → 3.2 → 1), shards fly out |
 | `Vandal_Idle` | 31 | loopable breathing sway |
 | `Vandal_Shoot` | 56 | 12 shots, 3 frames apart; flash uses constant interpolation so it pops |
 | `Vandal_Reload` | 92 | mag falls straight down *in world space* even though the gun is canted |
