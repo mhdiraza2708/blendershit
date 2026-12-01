@@ -105,10 +105,12 @@ def pivots():
     Mr, Ml = hand_frames()
     piv["hand_r"] = Mr.translation.copy()
     piv["hand_l"] = Ml.translation.copy()
+    piv["trigger"] = TRIGGER["pivot"].copy()
     return piv
 
 
-PARENTS = {"gun": "root", "mag": "gun", "flash": "gun", "fx_ring": "gun", "hand_r": "gun", "hand_l": "gun"}
+PARENTS = {"gun": "root", "mag": "gun", "flash": "gun", "fx_ring": "gun", "hand_r": "gun", "hand_l": "gun",
+           "trigger": "gun"}
 
 
 # ----------------------------------------------------------------------------
@@ -227,188 +229,403 @@ def build_flash(name, mat, coll, piv):
 
 
 # ----------------------------------------------------------------------------
-#  Hands (reference only): low-poly gloves + sleeves in the same faceted style
+#  Hands: smooth gloved hands, 15 finger bones each, fingers solved onto the gun
 # ----------------------------------------------------------------------------
 
 GRIP_TOP_PX, GRIP_BOT_PX = (752, 112), (778, 195)
 HANDGUARD_PX = (300, 108)
-
-
-def _ring(c, a, b, ra, rb, n=6, rot=0.0):
-    return [c + a * (ra * math.cos(rot + 2 * math.pi * i / n)) + b * (rb * math.sin(rot + 2 * math.pi * i / n))
-            for i in range(n)]
-
-
-def _tube(V, F, pts, radii, up_hint, n=6, cap_start=True, tip=True):
-    """Faceted tube through points; rings perpendicular to the path."""
-    rings = []
-    for i, p in enumerate(pts):
-        if i == 0:
-            d = (pts[1] - pts[0])
-        elif i == len(pts) - 1:
-            d = (pts[-1] - pts[-2])
-        else:
-            d = (pts[i + 1] - pts[i - 1])
-        d = d.normalized()
-        a = up_hint - d * up_hint.dot(d)
-        if a.length < 1e-6:
-            a = d.orthogonal()
-        a.normalize()
-        b = d.cross(a)
-        r = radii[i]
-        rings.append(_ring(p, a, b, r[0], r[1], n, math.pi / n))
-    sections = [list(r) for r in rings]
-    if tip:
-        d = (pts[-1] - pts[-2]).normalized()
-        sections.append([pts[-1] + d * radii[-1][0] * 0.8])
-    idx = []
-    for sct in sections:
-        idx.append(list(range(len(V), len(V) + len(sct))))
-        V.extend(sct)
-    for a_, b_ in zip(idx, idx[1:]):
-        if len(b_) == 1:
-            F += [(a_[j], a_[(j + 1) % len(a_)], b_[0]) for j in range(len(a_))]
-        else:
-            m = len(a_)
-            F += [(a_[j], a_[(j + 1) % m], b_[(j + 1) % m], b_[j]) for j in range(m)]
-    if cap_start:
-        F.append(tuple(reversed(idx[0])))
-
-
-def _finger(V, F, M, base, length_scale, curls, radius, up):
-    """Finger chain in hand-local space: starts along +X, curls towards the palm (-Z)."""
-    segs = [0.026, 0.019, 0.016]
-    p = Vector(base)
-    ang = 0.0
-    pts = [M @ p]
-    rad = []
-    for L, c in zip(segs, curls):
-        ang += math.radians(c)
-        p = p + Vector((math.cos(ang), 0, -math.sin(ang))) * L * length_scale
-        pts.append(M @ p)
-    rad = [(radius, radius * 0.85), (radius * 0.92, radius * 0.8), (radius * 0.85, radius * 0.75),
-           (radius * 0.78, radius * 0.7)]
-    _tube(V, F, pts, rad, (M.to_3x3() @ Vector((0, 1, 0))).normalized(), cap_start=True)
-
-
-def hand_mesh(M, mirror, curls, thumb_dirs, forearm_dir, sleeve_len=0.55):
-    """Returns (glove verts/faces, sleeve verts/faces, cuff verts/faces) in world space.
-    Hand-local axes: +X towards the fingers, +Y the thumb side, +Z the back of the hand.
-    `mirror` builds a left hand (thumb on -Y) for use with a proper rotation."""
-    sy = -1.0 if mirror else 1.0
-    R = M.to_3x3()
-    V, F = [], []
-    # palm: faceted block, wider at the knuckles
-    secs = []
-    for x, hw, ht in ((-0.052, 0.033, 0.012), (-0.02, 0.040, 0.015), (0.025, 0.043, 0.014), (0.048, 0.041, 0.011)):
-        pts = [(0, hw * 0.55, ht), (0, hw, ht * 0.4), (0, hw, -ht * 0.5), (0, hw * 0.6, -ht),
-               (0, -hw * 0.6, -ht), (0, -hw, -ht * 0.5), (0, -hw, ht * 0.4), (0, -hw * 0.55, ht)]
-        secs.append([M @ Vector((x, y * sy, z)) for _, y, z in pts])
-    idx = []
-    for sct in secs:
-        idx.append(list(range(len(V), len(V) + len(sct))))
-        V.extend(sct)
-    for a_, b_ in zip(idx, idx[1:]):
-        F += [(a_[j], a_[(j + 1) % 8], b_[(j + 1) % 8], b_[j]) for j in range(8)]
-    F.append(tuple(reversed(idx[0])))
-    F.append(tuple(idx[-1]))
-    # fingers: index (thumb side) .. pinky
-    for i, (y, sc, r) in enumerate(((0.028, 1.0, 0.0098), (0.0095, 1.08, 0.0102),
-                                    (-0.0095, 1.02, 0.0097), (-0.027, 0.85, 0.0088))):
-        _finger(V, F, M, (0.045, y * sy, 0.0), sc, curls[i], r, None)
-    # thumb: explicit joint directions (hand-local, thumb side = +Y before mirroring)
-    p = Vector((-0.022, 0.034 * sy, -0.004))
-    tpts = [M @ p]
-    for d, L in zip(thumb_dirs, (0.032, 0.026, 0.021)):
-        dv = Vector((d[0], d[1] * sy, d[2])).normalized()
-        p = p + dv * L
-        tpts.append(M @ p)
-    _tube(V, F, tpts, [(0.012, 0.010), (0.011, 0.0095), (0.0098, 0.0088), (0.009, 0.008)],
-          (R @ Vector((0, 0, 1))).normalized())
-    # cuff + sleeve from the wrist back along forearm_dir (world)
-    wrist = M @ Vector((-0.05, 0, 0))
-    fd = Vector(forearm_dir).normalized()
-    up = (R @ Vector((0, 0, 1))).normalized()
-    CV, CF = [], []
-    _tube(CV, CF, [wrist + fd * 0.0, wrist + fd * 0.03], [(0.033, 0.027), (0.035, 0.029)], up,
-          cap_start=True, tip=False)
-    SV, SF = [], []
-    _tube(SV, SF, [wrist + fd * 0.04, wrist + fd * 0.12, wrist + fd * 0.30, wrist + fd * sleeve_len],
-          [(0.036, 0.030), (0.040, 0.034), (0.043, 0.037), (0.047, 0.041)], up, n=10, cap_start=True, tip=False)
-    return (V, F), (SV, SF), (CV, CF)
+FINGERS = ("index", "middle", "ring", "pinky")
+DIGITS = ("thumb",) + FINGERS
+# hand-local: +X towards the fingers, +Y the thumb side (right hand), +Z the back of the hand
+FINGER_SPEC = {   # knuckle (x, y), segment lengths, base radius, tip radius
+    "index": ((0.046, 0.0275), (0.041, 0.025, 0.021), 0.0098, 0.0081),
+    "middle": ((0.049, 0.0090), (0.046, 0.029, 0.022), 0.0101, 0.0084),
+    "ring": ((0.046, -0.0095), (0.043, 0.027, 0.021), 0.0096, 0.0080),
+    "pinky": ((0.040, -0.0270), (0.034, 0.021, 0.019), 0.0088, 0.0072),
+}
+THUMB_SPEC = ((-0.030, 0.028, -0.006), (0.040, 0.031, 0.026), 0.0125, 0.0094)
+# natural grip curl per digit (MCP, PIP, DIP degrees) and splay; scaled 0.4..1.4 by the solver
+GRIP_TEMPLATES = {
+    "r": {"thumb": ((0, 30, 28), 0), "index": ((30, 45, 30), 0), "middle": ((45, 62, 42), 0),
+          "ring": ((48, 64, 44), -3), "pinky": ((52, 64, 44), -6)},
+    "l": {"thumb": ((0, 14, 12), 0), "index": ((42, 58, 38), 3), "middle": ((46, 62, 42), 0),
+          "ring": ((50, 64, 44), -3), "pinky": ((54, 64, 44), -6)},
+}
 
 
 def hand_frames():
-    """Placement of both hands (hand-local -> world, rest pose) and their palm centres."""
+    """Placement of both hands (hand-local -> world, rest pose)."""
     top, bot = px2w(*GRIP_TOP_PX), px2w(*GRIP_BOT_PX)
     up = (top - bot).normalized()
     xr = (Vector((1, 0, 0)) - up * up.x).normalized()
     zr = xr.cross(up)                                  # back of the right hand -> gun's right side
-    g = top.lerp(bot, 0.42)
-    pr = g + Vector((0, -0.032, 0)) - xr * 0.012
+    g = top.lerp(bot, 0.40)
+    pr = g + Vector((0, -0.032, 0)) - xr * 0.014
     Mr = Matrix((xr, up, zr)).transposed().to_4x4()
     Mr.translation = pr
-    hg = px2w(*HANDGUARD_PX)
-    # left hand: under the handguard, rolled 55 deg so the back of the hand faces down-left
-    # (towards the camera); fingers wrap underneath to the far side, thumb along the near side
-    roll = Matrix.Rotation(math.radians(78), 3, "X")
-    xl = roll @ Vector((0.30, -1.0, 0.0)).normalized()
-    zl = roll @ Vector((0, 0, -1))
+    # left hand: classic support grip. Palm up under the handguard, fingers wrap the far side,
+    # thumb lies along the near side pointing forward, wrist trails back-left out of frame
+    xl = Vector((0.45, -0.85, 0.28)).normalized()
+    n = Vector((0.0, 0.35, -0.94))
+    zl = (n - xl * xl.dot(n)).normalized()
     yl = zl.cross(xl)
-    pl = hg + Vector((0.0, 0.030, -0.006))
+    pl = px2w(300, 108) + Vector((0.0, 0.010, -0.017))
     Ml = Matrix((xl, yl, zl)).transposed().to_4x4()
     Ml.translation = pl
     return Mr, Ml
 
 
-def build_hands(coll, rig, mats):
+class Hand:
+    """One hand: placement, solved finger angles, joint chains in world space."""
+
+    def __init__(self, side, M):
+        self.side = side                       # "r" or "l"
+        self.M = M
+        self.S = Matrix.Diagonal((1, -1 if side == "l" else 1, 1, 1))
+        self.angles = {}                       # digit -> (a1, a2, a3) degrees of flexion
+        self.splay = {d: 0.0 for d in DIGITS}  # rotation about the back normal, degrees
+
+    def w(self, p):
+        return self.M @ (self.S @ Vector(p).to_4d()).to_3d() if len(p) == 3 else None
+
+    def to_world(self, p):
+        v = self.S @ Vector((p[0], p[1], p[2], 1.0))
+        return (self.M @ v).to_3d()
+
+    def dir_world(self, d):
+        v = self.S.to_3x3() @ Vector(d)
+        return (self.M.to_3x3() @ v).normalized()
+
+    @property
+    def back(self):
+        return self.dir_world((0, 0, 1))
+
+    def chain_local(self, digit, ang, splay=None):
+        """Joint points (hand-local) for a digit given its three flexion angles."""
+        splay = self.splay[digit] if splay is None else splay
+        if digit == "thumb":
+            base, lens, _, _ = THUMB_SPEC
+            d = Vector(getattr(self, "thumb_dir", (0.55, 0.62, -0.56))).normalized()
+            d = Matrix.Rotation(math.radians(splay), 3, "Z") @ d
+            axis = Vector((0, 0, 1)).cross(d).normalized()
+        else:
+            (kx, ky), lens, _, _ = FINGER_SPEC[digit]
+            base = (kx, ky, 0.002)
+            d = Matrix.Rotation(math.radians(splay), 3, "Z") @ Vector((1, 0, 0))
+            axis = Vector((0, 1, 0))
+        pts = [Vector(base)]
+        acc = 0.0
+        for L, a in zip(lens, ang):
+            acc += math.radians(a)
+            pts.append(pts[-1] + (Matrix.Rotation(acc, 3, axis) @ d) * L)
+        return pts
+
+    def chain(self, digit, ang=None, splay=None):
+        return [self.to_world(p) for p in self.chain_local(digit, ang or self.angles[digit], splay)]
+
+    def radii(self, digit):
+        if digit == "thumb":
+            return THUMB_SPEC[2], THUMB_SPEC[3]
+        return FINGER_SPEC[digit][2], FINGER_SPEC[digit][3]
+
+
+def _signed(bvh, p):
+    hit = bvh.find_nearest(p)
+    if hit[0] is None:
+        return 1.0
+    loc, nrm = hit[0], hit[1]
+    return (p - loc).dot(nrm) if (p - loc).length > 1e-9 else 0.0
+
+
+def _chain_samples(pts, r0, r1, n=4):
+    out = []
+    total = len(pts) - 1
+    for s_ in range(total):
+        for k in range(1, n + 1):
+            t = k / n
+            f = (s_ + t) / total
+            out.append((pts[s_].lerp(pts[s_ + 1], t), r0 + (r1 - r0) * f, s_))
+    return out
+
+
+def solve_hand(hand, bvh, trigger_pt=None):
+    """Seat the palm on the gun, then curl every digit until it wraps the surface without
+    passing through it. With trigger_pt, the index finger is solved to rest its pad there."""
+    # 1) palm contact: slide the hand along its back normal until the palm just touches
+    palm = [hand.to_world((x, y, -0.013)) for x in (-0.04, -0.02, 0.0, 0.02, 0.035)
+            for y in (-0.025, -0.01, 0.005, 0.02, 0.032)]
+    ds = sorted(_signed(bvh, p) for p in palm)
+    dmin = ds[len(ds) // 4]          # seat against the bulk of the surface, not one stray fin
+    if dmin < 0.05:
+        shift = 0.0015 - dmin
+        hand.M = Matrix.Translation(hand.back * shift) @ hand.M
+    # 2) digits: each digit closes along a natural grip template; the solver only picks how
+    #    far it closes (all joints together) before it would pass into the gun
+    templates = GRIP_TEMPLATES[hand.side]
+    for digit in DIGITS:
+        r0, r1 = hand.radii(digit)
+        if digit == "index" and trigger_pt is not None:
+            best = None
+            for sp in range(-24, 25, 4):
+                for a1 in range(-10, 75, 5):
+                    for a2 in range(0, 85, 5):
+                        for a3 in range(0, 55, 5):
+                            ang = (a1, a2, a3)
+                            pts = hand.chain(digit, ang, sp)
+                            pen = sum(max(r + 0.0006 - _signed(bvh, p), 0.0) ** 2
+                                      for p, r, _ in _chain_samples(pts, r0, r1, 3))
+                            pad = pts[2].lerp(pts[3], 0.55)
+                            score = 1e5 * pen + 60 * (pad - trigger_pt).length_squared
+                            if best is None or score < best[0]:
+                                best = (score, sp, ang)
+            hand.splay[digit], hand.angles[digit] = best[1], best[2]
+            continue
+        tmpl, sp = templates[digit]
+        if hand.side == "l":
+            # left hand: natural grip, closed fully over the handguard (its crystal fins make a
+            # contact solve unreliable there)
+            hand.splay[digit], hand.angles[digit] = sp, tuple(tmpl)
+            continue
+        # right hand: search flexion for a wrap that hugs the grip without passing through it
+        best = None
+        grid = ([(a1, a2) for a1 in range(0, 55, 5) for a2 in range(0, 65, 5)] if digit == "thumb"
+                else [(a1, a2) for a1 in range(0, 100, 4) for a2 in range(0, 112, 4)])
+        for a1, a2 in grid:
+            ang = (0.0, a1, a2) if digit == "thumb" else (a1, a2, a2 * 0.68)
+            spl = 0 if digit != "thumb" else sp
+            pts = hand.chain(digit, ang, spl)
+            pen, att = 0.0, 0.0
+            for p, r, seg in _chain_samples(pts, r0, r1):
+                d = _signed(bvh, p)
+                if d < r + 0.0006:
+                    pen += (r + 0.0006 - d) ** 2
+                if seg >= 1:
+                    att += min(max(d - r - 0.0015, 0.0), 0.03) ** 2
+            score = 1e5 * pen + att - 1e-7 * sum(ang)
+            if best is None or score < best[0]:
+                best = (score, spl, ang)
+        hand.splay[digit], hand.angles[digit] = best[1], best[2]
+    log(f"hand {hand.side}: " + ", ".join(f"{d} {tuple(round(a) for a in hand.angles[d])}" for d in DIGITS))
+
+
+def _smooth_tube(V, F, W, pts, radii, lateral, back, n, weights):
+    """Rings through pts (perpendicular to the path, flattened a little palm-to-back),
+    a rounded cap at the end. weights[i] = {bone: w} for ring i (cap uses the last)."""
+    idx = []
+    for i, p in enumerate(pts):
+        d = (pts[min(i + 1, len(pts) - 1)] - pts[max(i - 1, 0)]).normalized()
+        a = (lateral - d * lateral.dot(d)).normalized()
+        b = d.cross(a).normalized()
+        if b.dot(back) < 0:
+            b = -b
+        r = radii[i]
+        ring = []
+        for k in range(n):
+            t = 2 * math.pi * k / n
+            ring.append(p + a * math.cos(t) * r + b * math.sin(t) * r * 0.86)
+        idx.append(list(range(len(V), len(V) + n)))
+        V.extend(ring)
+        W.extend([weights[i]] * n)
+    # rounded tip: two shrinking rings and an apex
+    d = (pts[-1] - pts[-2]).normalized()
+    for k, (f, sc) in enumerate(((0.45, 0.78), (0.8, 0.45))):
+        c = pts[-1] + d * radii[-1] * f
+        ring = [c + (V[idx[-1][j]] - pts[-1]) * sc for j in range(n)]
+        idx.append(list(range(len(V), len(V) + n)))
+        V.extend(ring)
+        W.extend([weights[-1]] * n)
+    apex = len(V)
+    V.append(pts[-1] + d * radii[-1] * 1.0)
+    W.append(weights[-1])
+    for a_, b_ in zip(idx, idx[1:]):
+        F += [(a_[j], a_[(j + 1) % n], b_[(j + 1) % n], b_[j]) for j in range(n)]
+    F += [(idx[-1][j], idx[-1][(j + 1) % n], apex) for j in range(n)]
+    F.append(tuple(reversed(idx[0])))
+
+
+def hand_geometry(hand, bones):
+    """Glove (palm + 5 digits), cuff and sleeve, with per-vertex bone weights."""
+    V, Fg, W = [], [], []
+    hb = bones["hand"]
+    # palm: rounded block, 12-sided sections from the wrist to the knuckles
+    secs = []
+    prof = [(-0.060, 0.027, 0.0125), (-0.044, 0.033, 0.0140), (-0.020, 0.038, 0.0150),
+            (0.010, 0.041, 0.0145), (0.034, 0.042, 0.0125), (0.050, 0.039, 0.0100)]
+    nseg = 12
+    for x, hw, ht in prof:
+        ring = []
+        for k in range(nseg):
+            t = 2 * math.pi * k / nseg
+            c, s_ = math.cos(t), math.sin(t)
+            # superellipse: flatter palm/back, rounded edges
+            y = hw * math.copysign(abs(c) ** 0.72, c)
+            z = ht * math.copysign(abs(s_) ** 0.85, s_)
+            if z < 0:
+                z *= 1.1                                   # a fuller palm side
+            ring.append(hand.to_world((x, y, z)))
+        secs.append(list(range(len(V), len(V) + nseg)))
+        V.extend(ring)
+        W.extend([{hb: 1.0}] * nseg)
+    for a_, b_ in zip(secs, secs[1:]):
+        Fg += [(a_[j], a_[(j + 1) % nseg], b_[(j + 1) % nseg], b_[j]) for j in range(nseg)]
+    Fg.append(tuple(reversed(secs[0])))
+    Fg.append(tuple(secs[-1]))
+    # digits
+    lateral = hand.dir_world((0, 1, 0))
+    back = hand.back
+    for digit in DIGITS:
+        pts = hand.chain(digit)
+        r0, r1 = hand.radii(digit)
+        b1, b2, b3 = bones[digit]
+        d0 = (pts[1] - pts[0]).normalized()
+        start = pts[0] - d0 * (0.016 if digit != "thumb" else 0.010)
+        ring_pts = [start, pts[0], pts[0].lerp(pts[1], 0.5), pts[1], pts[1].lerp(pts[2], 0.5), pts[2],
+                    pts[2].lerp(pts[3], 0.5), pts[3]]
+        # knuckles slightly fuller than the shafts; a gentle taper to the tip
+        rr = [r0 * 1.10, r0 * 1.06, r0 * 0.93, r0 * 0.97, r0 * 0.86, r1 * 0.98, r1 * 0.90, r1 * 0.88]
+        if digit == "thumb":
+            rr = [r * 1.08 for r in rr]
+        ww = [{hb: 1.0}, {hb: 0.5, b1: 0.5}, {b1: 1.0}, {b1: 0.5, b2: 0.5}, {b2: 1.0}, {b2: 0.5, b3: 0.5},
+              {b3: 1.0}, {b3: 1.0}]
+        lat = lateral if digit != "thumb" else (back.cross(d0)).normalized()
+        _smooth_tube(V, Fg, W, ring_pts, rr, lat, back, 10, ww)
+    nglove = len(Fg)
+    # cuff + sleeve
+    wrist = hand.to_world((-0.056, 0.0, 0.0))
+    fd = hand.forearm_dir.normalized()
+    Fc, Fs = [], []
+    up = back
+    fa = bones["forearm"]
+    _smooth_tube(V, Fc, W, [wrist + fd * 0.0, wrist + fd * 0.035], [0.034, 0.036], up.cross(fd).normalized(),
+                 up, 14, [{hb: 0.5, fa: 0.5}, {fa: 1.0}])
+    _smooth_tube(V, Fs, W, [wrist + fd * 0.03, wrist + fd * 0.12, wrist + fd * 0.30, wrist + fd * 0.55],
+                 [0.039, 0.042, 0.045, 0.048], up.cross(fd).normalized(), up, 16,
+                 [{fa: 1.0}] * 4)
+    faces = Fg + Fc + Fs
+    mats = [0] * len(Fg) + [2] * len(Fc) + [1] * len(Fs)
+    return V, faces, mats, W
+
+
+def build_hand_bones(rig, hands):
+    """Add hand/finger bones to the rig in edit mode. Returns name maps per hand."""
+    bpy.context.view_layer.objects.active = rig
+    bpy.ops.object.mode_set(mode="EDIT")
+    eb = rig.data.edit_bones
+    maps = {}
+    for h in hands:
+        hb = f"hand_{h.side}"
+        m = {"hand": hb}
+        for digit in DIGITS:
+            pts = h.chain(digit)
+            names = []
+            parent = eb[hb]
+            for i in range(3):
+                nm = f"{h.side}_{digit}_{i + 1}"
+                b = eb.new(nm)
+                b.head, b.tail = pts[i], pts[i + 1]
+                b.align_roll(h.back)
+                b.parent = parent
+                b.use_deform = True
+                parent = b
+                names.append(nm)
+            m[digit] = names
+        fb = eb.new(f"forearm_{h.side}")
+        wrist = h.to_world((-0.056, 0.0, 0.0))
+        fb.head, fb.tail = wrist, wrist + h.forearm_dir.normalized() * 0.12
+        fb.align_roll(h.back)
+        fb.parent = eb[hb]
+        m["forearm"] = fb.name
+        maps[h.side] = m
+    bpy.ops.object.mode_set(mode="OBJECT")
+    for pb in rig.pose.bones:
+        pb.rotation_mode = "XYZ"
+    return maps
+
+
+def build_hands(coll, rig, mats, body):
+    """Solve both hands onto the gun, add finger bones, build smooth skinned gloves."""
+    from mathutils.bvhtree import BVHTree
+    dg = bpy.context.evaluated_depsgraph_get()
+    bvh = BVHTree.FromObject(body.evaluated_get(dg), dg)
     Mr, Ml = hand_frames()
+    hr, hl = Hand("r", Mr), Hand("l", Ml)
+    hr.forearm_dir = Vector((-0.72, -0.45, -0.55))
+    hl.forearm_dir = Vector((-0.45, 0.55, -0.70))
+    hl.thumb_dir = (0.50, 0.85, -0.15)          # thumb lies along the handguard's near side
+    solve_hand(hr, bvh, trigger_pt=TRIGGER["pad"])
+    solve_hand(hl, bvh)
+    # hand bones sit at the (solved) palm centres
+    bpy.context.view_layer.objects.active = rig
+    bpy.ops.object.mode_set(mode="EDIT")
+    for h in (hr, hl):
+        b = rig.data.edit_bones[f"hand_{h.side}"]
+        c = h.M.translation.copy()
+        b.head, b.tail = c, c + Vector((0, 0.03, 0))
+        b.roll = 0
+    bpy.ops.object.mode_set(mode="OBJECT")
+    maps = build_hand_bones(rig, (hr, hl))
     obs = []
-    specs = [("Hand_R", "hand_r", Mr, False,
-              [(18, 24, 14), (55, 60, 45), (57, 60, 45), (60, 60, 42)],
-              [(0.35, 0.55, -0.75), (0.75, 0.2, -0.6), (0.9, 0.0, -0.4)], (-0.72, -0.45, -0.55)),
-             ("Hand_L", "hand_l", Ml, True,
-              [(60, 70, 40), (62, 72, 42), (64, 72, 42), (66, 70, 40)],
-              [(-0.25, 0.7, -0.65), (0.2, 0.9, -0.4), (0.45, 0.85, -0.2)], (-0.35, 0.60, -0.72))]
-    for name, bone, M, mirror, curls, thumb, fdir in specs:
-        (GV, GF), (SV, SF), (CV, CF) = hand_mesh(M, mirror, curls, thumb, fdir)
-        me = bpy.data.meshes.new(name)
-        verts = GV + SV + CV
-        o1, o2 = len(GV), len(GV) + len(SV)
-        faces = GF + [tuple(i + o1 for i in f) for f in SF] + [tuple(i + o2 for i in f) for f in CF]
-        me.from_pydata([tuple(v) for v in verts], [], faces)
+    for h in (hr, hl):
+        V, Fc, mi, W = hand_geometry(h, maps[h.side])
+        me = bpy.data.meshes.new(f"Hand_{h.side.upper()}")
+        me.from_pydata([tuple(v) for v in V], [], Fc)
         for m in ("glove", "sleeve", "cuff"):
             me.materials.append(mats[m])
-        for i, poly in enumerate(me.polygons):
-            poly.material_index = 0 if i < len(GF) else (1 if i < len(GF) + len(SF) else 2)
+        for poly, k in zip(me.polygons, mi):
+            poly.material_index = k
+            poly.use_smooth = True
         me.validate()
         bm = bmesh.new()
         bm.from_mesh(me)
         bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
         bm.to_mesh(me)
         bm.free()
-        ob = bpy.data.objects.new(name, me)
+        ob = bpy.data.objects.new(me.name, me)
         coll.objects.link(ob)
-        vg = ob.vertex_groups.new(name=bone)
-        vg.add(list(range(len(verts))), 1.0, "REPLACE")
+        groups = {}
+        for i, wd in enumerate(W):
+            for bn, wv in wd.items():
+                if bn not in groups:
+                    groups[bn] = ob.vertex_groups.new(name=bn)
+                groups[bn].add([i], wv, "ADD")
         skin(ob, rig)
+        sub = ob.modifiers.new("Subdivision", "SUBSURF")
+        sub.levels, sub.render_levels = 1, 2
         obs.append(ob)
-    return obs
+    return obs, {"r": hr, "l": hl}, maps
 
 
 def hand_materials():
-    glove = bpy.data.materials.new("Hand_Glove")
-    glove.use_nodes = True
-    p = glove.node_tree.nodes["Principled BSDF"]
-    p.inputs["Base Color"].default_value = (0.20, 0.19, 0.25, 1)
-    p.inputs["Roughness"].default_value = 0.45
-    if "Sheen Weight" in p.inputs:
-        p.inputs["Sheen Weight"].default_value = 0.3
-    sleeve = bpy.data.materials.new("Hand_Sleeve")
-    sleeve.use_nodes = True
-    p = sleeve.node_tree.nodes["Principled BSDF"]
-    p.inputs["Base Color"].default_value = (0.045, 0.040, 0.075, 1)
-    p.inputs["Roughness"].default_value = 0.75
+    def leather(name, color, rough, bump_scale, seam=None):
+        m = bpy.data.materials.new(name)
+        m.use_nodes = True
+        N, L = m.node_tree.nodes, m.node_tree.links
+        p = N["Principled BSDF"]
+        p.inputs["Base Color"].default_value = (*color, 1)
+        p.inputs["Roughness"].default_value = rough
+        if "Sheen Weight" in p.inputs:
+            p.inputs["Sheen Weight"].default_value = 0.25
+        if "Coat Weight" in p.inputs:
+            p.inputs["Coat Weight"].default_value = 0.0
+        tc = N.new("ShaderNodeTexCoord")
+        nz = N.new("ShaderNodeTexNoise")
+        nz.inputs["Scale"].default_value = bump_scale
+        nz.inputs["Detail"].default_value = 8.0
+        L.new(tc.outputs["Object"], nz.inputs["Vector"])
+        bump = N.new("ShaderNodeBump")
+        bump.inputs["Strength"].default_value = 0.18
+        bump.inputs["Distance"].default_value = 0.0005
+        L.new(nz.outputs["Fac"], bump.inputs["Height"])
+        L.new(bump.outputs["Normal"], p.inputs["Normal"])
+        rr = N.new("ShaderNodeMapRange")
+        rr.inputs["To Min"].default_value = rough - 0.12
+        rr.inputs["To Max"].default_value = rough + 0.12
+        L.new(nz.outputs["Fac"], rr.inputs["Value"])
+        L.new(rr.outputs["Result"], p.inputs["Roughness"])
+        return m
+
+    glove = leather("Hand_Glove", (0.070, 0.066, 0.082), 0.62, 900.0)
+    sleeve = leather("Hand_Sleeve", (0.040, 0.036, 0.065), 0.78, 260.0)
     cuff = bpy.data.materials.new("Hand_Cuff")
     cuff.use_nodes = True
     p = cuff.node_tree.nodes["Principled BSDF"]
@@ -418,6 +635,70 @@ def hand_materials():
     p.inputs["Emission Color"].default_value = (0.35, 0.18, 1.0, 1)
     p.inputs["Emission Strength"].default_value = 0.35
     return {"glove": glove, "sleeve": sleeve, "cuff": cuff}
+
+
+# ----------------------------------------------------------------------------
+#  Trigger: a crystal blade inside the guard, on its own bone
+# ----------------------------------------------------------------------------
+
+HANDS, FINGER_BONES = {}, {}
+TRIGGER_PX = [(663, 103), (661, 112), (662, 121), (666, 129), (669, 130), (668, 124), (666, 116),
+              (667, 108), (671, 103)]
+TRIGGER = {}
+
+
+def trigger_setup():
+    TRIGGER["pivot"] = px2w(667, 102)
+    TRIGGER["pad"] = px2w(668.6, 121) + Vector((0, 0.0, 0))
+
+
+def build_trigger(coll, rig, mats):
+    poly = [(x, y) for x, y in TRIGGER_PX]
+    V, Fc = [], []
+    layers = [(-0.0028, 0.0), (-0.0020, 0.6), (0.0020, 0.6), (0.0028, 0.0)]
+    cx = sum(p[0] for p in poly) / len(poly)
+    cy = sum(p[1] for p in poly) / len(poly)
+    idx = []
+    for y, grow in layers:
+        ring = []
+        for x, yy in poly:
+            sx = cx + (x - cx) * (1 - 0.18 * (1 - grow))
+            sy = cy + (yy - cy) * (1 - 0.10 * (1 - grow))
+            ring.append(px2w(sx, sy, y))
+        idx.append(list(range(len(V), len(V) + len(ring))))
+        V.extend(ring)
+    n = len(poly)
+    for a_, b_ in zip(idx, idx[1:]):
+        Fc += [(a_[j], a_[(j + 1) % n], b_[(j + 1) % n], b_[j]) for j in range(n)]
+    Fc.append(tuple(reversed(idx[0])))
+    Fc.append(tuple(idx[-1]))
+    me = bpy.data.meshes.new("Vandal_Trigger")
+    me.from_pydata([tuple(v) for v in V], [], Fc)
+    me.materials.append(mats["trigger"])
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    bm.to_mesh(me)
+    bm.free()
+    ob = bpy.data.objects.new("Vandal_Trigger", me)
+    coll.objects.link(ob)
+    vg = ob.vertex_groups.new(name="trigger")
+    vg.add(list(range(len(V))), 1.0, "REPLACE")
+    skin(ob, rig)
+    return ob
+
+
+def trigger_material():
+    m = bpy.data.materials.new("Vandal_TriggerMat")
+    m.use_nodes = True
+    p = m.node_tree.nodes["Principled BSDF"]
+    p.inputs["Base Color"].default_value = (0.50, 0.44, 0.80, 1)
+    p.inputs["Metallic"].default_value = 0.85
+    p.inputs["Roughness"].default_value = 0.25
+    p.inputs["Emission Color"].default_value = (0.40, 0.22, 1.0, 1)
+    p.inputs["Emission Strength"].default_value = 0.6
+    return m
+
 
 # ----------------------------------------------------------------------------
 #  Materials: the concept's own pixels
@@ -580,7 +861,8 @@ def _fcurves(rig):
 REST = {"location": (0, 0, 0), "rotation_euler": (0, 0, 0), "scale": (1, 1, 1)}
 CHANNELS = {"gun": ("location", "rotation_euler"), "mag": ("location", "rotation_euler"),
             "flash": ("scale", "rotation_euler"), "fx_ring": ("rotation_euler", "scale"),
-            "hand_l": ("location", "rotation_euler"), "hand_r": ("location", "rotation_euler")}
+            "hand_l": ("location", "rotation_euler"), "hand_r": ("location", "rotation_euler"),
+            "trigger": ("rotation_euler",)}
 
 
 class Clip:
@@ -652,42 +934,231 @@ def cam_vec(dx, dy, dz):
     return tuple(right * dx + fwd * dy + up * dz)
 
 
+# ---- finger poses ------------------------------------------------------------
+# Finger bones rotate about their local X: positive = extend (towards the back of the hand),
+# negative = curl. Poses are offsets from the solved grip (the rest pose).
+
+def finger_pose(side, name, amount=1.0):
+    h = HANDS[side]
+    out = {}
+    for d in DIGITS:
+        rest = h.angles[d]
+        if name == "open":                      # flat, relaxed open hand
+            v = tuple(a * 0.92 for a in rest)
+        elif name == "half":                    # loosely cupped
+            v = tuple(a * 0.5 for a in rest)
+        elif name == "tight":
+            v = (-4, -6, -4) if d != "thumb" else (0, -4, -3)
+        elif name == "pull" and d == "index":   # trigger squeeze
+            v = (-6, -14, -9)
+        elif name == "off" and d == "index":    # straight along the frame, off the trigger
+            v = (rest[0] + 8, rest[1] * 0.95, rest[2] * 0.9)
+        elif name == "point":                   # index extended, the rest curled
+            v = tuple(a * 0.95 for a in rest) if d == "index" else (-4, -6, -4)
+        elif name == "tap" and d == "index":
+            v = (rest[0] + 30, rest[1] * 0.95, rest[2] * 0.9)
+        else:
+            v = (0, 0, 0)
+        out[d] = tuple(x * amount for x in v)
+    return out
+
+
+def _mix_pose(base, over):
+    out = dict(base)
+    out.update({k: v for k, v in over.items() if any(abs(x) > 1e-6 for x in v)})
+    return out
+
+
+class Clip2:
+    """Helpers on top of Clip: finger poses, the trigger, and world-locked hands."""
+
+    @staticmethod
+    def fingers(c, side, frame, pose, interp="BEZIER", digits=DIGITS):
+        names = FINGER_BONES[side]
+        for d in digits:
+            for i, nm in enumerate(names[d]):
+                c.key(nm, frame, rot=(pose[d][i], 0, 0), interp=interp)
+
+    @staticmethod
+    def gun_at(c, frame30):
+        """Evaluate the gun bone's pose in this clip at a (30 fps) frame."""
+        f = F(frame30) if isinstance(frame30, int) else 1 + (frame30 - 1) * TS
+        loc, rot = [0.0] * 3, [0.0] * 3
+        for fc in _fcurves(c.rig):
+            if fc.data_path == 'pose.bones["gun"].location':
+                loc[fc.array_index] = fc.evaluate(f)
+            elif fc.data_path == 'pose.bones["gun"].rotation_euler':
+                rot[fc.array_index] = fc.evaluate(f)
+        return Vector(loc), Euler(rot, "XYZ").to_matrix()
+
+    @staticmethod
+    def lock(c, bone, frames, world_fn, interp="LINEAR", aim_arm=False):
+        """Key `bone` (a child of gun) so its world placement follows world_fn(frame) ->
+        (A_w, b_w) (rest-world -> world) while the gun moves underneath it."""
+        Pg = c.rig.pose.bones["gun"].bone.head_local
+        H0 = c.rig.pose.bones[bone].bone.head_local
+        prev, prev_arm = None, None
+        for f in frames:
+            L, R = Clip2.gun_at(c, f)
+            Aw, bw = world_fn(f)
+            RT = R.transposed()
+            A = RT @ Aw
+            b = Pg + RT @ (bw - L - Pg)
+            loc, rot = _pose_from_affine(A, b, H0, prev)
+            prev = rot
+            c.key(bone, f, loc=loc, rot=rot, interp=interp)
+            if aim_arm:
+                prev_arm = forearm_aim(c, bone[-1], f, rot, compat=prev_arm)
+
+
+def _pose_from_affine(A, b, H0, compat=None):
+    """Pose-bone loc/rot (bone with world-aligned rest axes, head H0) for p -> A p + b.
+    `compat` (degrees) keeps the Euler angles continuous with the previous key."""
+    loc = b - H0 + A @ H0
+    e = A.to_euler("XYZ", Euler(tuple(math.radians(a) for a in compat), "XYZ")) if compat else A.to_euler("XYZ")
+    return tuple(loc), tuple(math.degrees(a) for a in e)
+
+
+def _xf(loc, rot_deg):
+    return Vector(loc), Euler(tuple(math.radians(a) for a in rot_deg), "XYZ").to_matrix()
+
+
+def _gun_affine(loc, rot_deg, Pg):
+    L, R = _xf(loc, rot_deg)
+    return R, Pg + L - R @ Pg
+
+
+def _frame_rot(a_from, b_from, a_to, b_to):
+    """Rotation taking the orthonormal frame (a_from, b_from) onto (a_to, b_to)."""
+    def basis(a, b):
+        a = Vector(a).normalized()
+        c_ = a.cross(Vector(b)).normalized()
+        b = c_.cross(a)
+        return Matrix((a, b, c_)).transposed()
+    return basis(a_to, b_to) @ basis(a_from, b_from).transposed()
+
+
+def arm_dir(side):
+    """Camera-relative direction a forearm should leave the frame by (down, out, back)."""
+    cam, fwd, right, up = cam_frame()
+    sgn = -1 if side == "l" else 1
+    return (-up * 0.80 + right * 0.30 * sgn - fwd * 0.35).normalized()
+
+
+def forearm_aim(c, side, frame, hand_eul_deg, target=None, compat=None):
+    """Key the forearm so the sleeve leaves the wrist along `target` (world), whatever the gun
+    and hand rotations are at that frame."""
+    target = target or arm_dir(side)
+    _, Rg = Clip2.gun_at(c, frame)
+    Rh = Euler(tuple(math.radians(a) for a in hand_eul_deg), "XYZ").to_matrix()
+    b = c.rig.data.bones[f"forearm_{side}"]
+    B = b.matrix_local.to_3x3()
+    v0 = B.col[1].normalized()
+    want = ((Rg @ Rh).transposed() @ target).normalized()
+    Fp = v0.rotation_difference(want).to_matrix()
+    Rl = B.transposed() @ Fp @ B
+    e = Rl.to_euler("XYZ", Euler(tuple(math.radians(a) for a in compat), "XYZ")) if compat else Rl.to_euler("XYZ")
+    rot = tuple(math.degrees(a) for a in e)
+    c.key(f"forearm_{side}", frame, rot=rot)
+    return rot
+
+
+def forearm_counter(rig, side, hand_eul_deg):
+    """Forearm pose (its own local axes) that undoes the hand's rotation, so the sleeve keeps
+    its rest direction while the wrist turns."""
+    b = rig.data.bones[f"forearm_{side}"]
+    B = b.matrix_local.to_3x3()
+    Rh = Euler(tuple(math.radians(a) for a in hand_eul_deg), "XYZ").to_matrix()
+    Rl = B.transposed() @ Rh.transposed() @ B
+    return tuple(math.degrees(a) for a in Rl.to_euler("XYZ"))
+
+
+def _away_world(rig, bone, target):
+    H0 = rig.pose.bones[bone].bone.head_local
+    return lambda f: (Matrix.Identity(3), Vector(target) - H0)
+
+
+# ---- the five animations ------------------------------------------------------
+
 def make_equip(rig):
-    """Draw: the rifle swings up from below-right, the crystals ignite and the shards fly out."""
-    c = Clip(rig, "Vandal_Equip", 40)
-    c.key("gun", 1, loc=cam_vec(0.10, -0.08, -0.32), rot=(-35, 25, -20), interp="CUBIC", easing="EASE_OUT")
-    c.key("hand_l", 1, loc=(-0.05, 0.25, -0.30), rot=(0, 0, 0), interp="CUBIC", easing="EASE_OUT")
-    c.key("hand_l", 12, loc=(-0.05, 0.25, -0.30), rot=(0, 0, 0), interp="CUBIC", easing="EASE_OUT")
-    c.key("hand_l", 22, loc=(0, 0, 0.004), rot=(0, 0, 0))
-    c.key("hand_l", 26, loc=(0, 0, 0), rot=(0, 0, 0))
-    c.key("gun", 14, loc=cam_vec(0.01, 0.0, 0.015), rot=(8, -6, 3))
-    c.key("gun", 20, loc=cam_vec(0.0, 0.0, -0.004), rot=(-3, 2, -1))
-    c.key("gun", 27, loc=(0, 0, 0), rot=(0, 0, 0))
+    """Tumble-catch: the rifle spins up from below on its barrel axis into the open right
+    hand, which closes on the grip; the crystals ignite; the left hand slaps onto the
+    handguard; the index finger settles on the trigger."""
+    c = Clip(rig, "Vandal_Equip", 48)
+    cam, fwd, right, up = cam_frame()
+    Pg = rig.pose.bones["gun"].bone.head_local
+    catch_loc, catch_rot = cam_vec(0.0, 0.0, -0.02), (-14, 4, -3)
+    c.key("gun", 1, loc=cam_vec(0.10, 0.10, -0.42), rot=(-430, 12, -10), interp="CUBIC", easing="EASE_OUT")
+    c.key("gun", 14, loc=catch_loc, rot=catch_rot)
+    c.key("gun", 18, loc=cam_vec(0.0, 0.0, 0.006), rot=(3, -2, 1))
+    c.key("gun", 26, loc=(0, 0, 0), rot=(0, 0, 0))
+    # right hand waits in the air, rising to meet the grip, then rides the gun from frame 14
+    Ac, bc = _gun_affine(catch_loc, catch_rot, Pg)
+
+    def right_world(f):
+        t = min(max((f - 1) / 13.0, 0.0), 1.0)
+        rise = up * (-0.035 * (1 - t) ** 2) - fwd * (0.02 * (1 - t))
+        return Ac, bc + rise
+
+    Clip2.lock(c, "hand_r", list(range(1, 15)), right_world)
+    c.key("hand_r", 14, loc=(0, 0, 0), rot=(0, 0, 0))
+    Clip2.fingers(c, "r", 1, finger_pose("r", "open"))
+    Clip2.fingers(c, "r", 12, finger_pose("r", "open"))
+    Clip2.fingers(c, "r", 15, _mix_pose(finger_pose("r", "tight"), finger_pose("r", "off")))
+    Clip2.fingers(c, "r", 20, finger_pose("r", "off"))
+    Clip2.fingers(c, "r", 34, finger_pose("r", "off"))
+    Clip2.fingers(c, "r", 40, finger_pose("r", "rest", 0))
+    # left hand: out of frame (world-locked) until 20, then slaps on and grips
+    away = cam + fwd * 0.30 - up * 0.55 - right * 0.12
+    Clip2.lock(c, "hand_l", list(range(1, 21)), _away_world(rig, "hand_l", away), aim_arm=True)
+    c.key("forearm_l", 27, rot=(0, 0, 0))
+    c.key("hand_l", 27, loc=(0, 0, 0.004), rot=(0, 0, 0))
+    c.key("hand_l", 30, loc=(0, 0, 0), rot=(0, 0, 0))
+    Clip2.fingers(c, "l", 1, finger_pose("l", "open"))
+    Clip2.fingers(c, "l", 24, finger_pose("l", "open"))
+    Clip2.fingers(c, "l", 29, finger_pose("l", "tight"))
+    Clip2.fingers(c, "l", 34, finger_pose("l", "rest", 0))
     c.key("fx_ring", 1, rot=(0, 0, 0), scale=0.05)
-    c.key("fx_ring", 13, rot=(0, 0, 0), scale=0.05, interp="CUBIC", easing="EASE_OUT")
-    c.key("fx_ring", 22, rot=(200, 0, 0), scale=1.25)
+    c.key("fx_ring", 14, rot=(0, 0, 0), scale=0.05, interp="CUBIC", easing="EASE_OUT")
+    c.key("fx_ring", 22, rot=(280, 0, 0), scale=1.4)
     c.key("fx_ring", 34, rot=(360, 0, 0), scale=1.0)
-    c.key("fx_ring", 40, rot=(360, 0, 0), scale=1.0)
-    for f, v in ((1, 0.0), (12, 0.15), (16, 3.2), (30, 1.0)):
+    c.key("fx_ring", 48, rot=(360, 0, 0), scale=1.0)
+    for f, v in ((1, 0.0), (13, 0.15), (16, 3.4), (32, 1.0)):
         c.glow(f, v)
-    for f, k in ((1, "cloth"), (2, "whoosh"), (14, "settle"), (16, "ignite"), (21, "grab")):
+    for f, k in ((1, "whoosh"), (6, "whoosh_s"), (14, "catch"), (16, "ignite"), (26, "grab"),
+                 (38, "trigger_touch")):
         c.event(f, k)
     c.marks = {"ignite": 16}
     return c
 
 
 def make_idle(rig):
+    """Breathing sway with small finger fidgets (a re-grip, a tap on the handguard)."""
     c = Clip(rig, "Vandal_Idle", 31)
     c.key("gun", 16, loc=(0, 0, -0.0025), rot=(0.4, 0.5, 0.15))
+    Clip2.fingers(c, "r", 9, finger_pose("r", "rest", 0), digits=("middle", "ring", "pinky"))
+    Clip2.fingers(c, "r", 13, finger_pose("r", "tight"), digits=("middle", "ring", "pinky"))
+    Clip2.fingers(c, "r", 18, finger_pose("r", "rest", 0), digits=("middle", "ring", "pinky"))
+    tap = {"index": (14, 6, 3)}
+    Clip2.fingers(c, "l", 12, finger_pose("l", "rest", 0), digits=("index",))
+    Clip2.fingers(c, "l", 15, _mix_pose(finger_pose("l", "rest", 0), tap), digits=("index",))
+    Clip2.fingers(c, "l", 18, finger_pose("l", "rest", 0), digits=("index",))
     return c
 
 
 def make_shoot(rig):
-    """12-round burst at ~10 rounds/s. Smooth recoil: an exponential muzzle climb and a slow
-    sideways drift, a short kick per shot, crystal flash and glow pulse."""
+    """12-round burst. The index finger squeezes and holds the trigger; the floating crystals
+    turn like a drum one notch per round; recoil climbs smoothly; after the last round the
+    rifle VENTS: the crystals spin a final quarter-turn, flare and exhale sparks."""
     rng = random.Random(4)
-    c = Clip(rig, "Vandal_Shoot", 56)
+    c = Clip(rig, "Vandal_Shoot", 64)
     shots = [5 + 3 * k for k in range(12)]
+    Clip2.fingers(c, "r", 2, finger_pose("r", "rest", 0), digits=("index",))
+    Clip2.fingers(c, "r", 4, _mix_pose(finger_pose("r", "rest", 0), finger_pose("r", "pull")), digits=("index",))
+    c.key("trigger", 2, rot=(0, 0, 0))
+    c.key("trigger", 4, rot=(0, 14, 0))
+    Clip2.fingers(c, "l", 3, finger_pose("l", "tight"))
+    step = 360.0 / 16
     for k, f in enumerate(shots):
         climb = 4.6 * (1 - math.exp(-k / 4.5))
         yaw = 0.9 * math.sin(k * 0.55) * min(k / 5, 1)
@@ -699,64 +1170,79 @@ def make_shoot(rig):
               interp="CONSTANT")
         c.key("flash", f + 1, scale=(s_ * 0.55, s_ * 0.65, s_ * 0.65), interp="CONSTANT")
         c.key("flash", f + 2, scale=0.0, interp="CONSTANT")
+        # crystal drum: a notch per round, a small outward kick
+        c.key("fx_ring", f, rot=(step * (k + 0.6), 0, 0), scale=1.10)
+        c.key("fx_ring", f + 2, rot=(step * (k + 1), 0, 0), scale=1.0)
         c.glow(f, 2.4)
         c.glow(f + 2, 1.45)
         c.event(f, "shot")
     last = shots[-1]
+    c.key("trigger", last + 2, rot=(0, 14, 0))
+    c.key("trigger", last + 4, rot=(0, 0, 0))
+    Clip2.fingers(c, "r", last + 2, _mix_pose(finger_pose("r", "rest", 0), finger_pose("r", "pull")),
+                  digits=("index",))
+    Clip2.fingers(c, "r", last + 5, finger_pose("r", "rest", 0), digits=("index",))
+    Clip2.fingers(c, "l", last + 6, finger_pose("l", "rest", 0))
     c.event(last + 4, "trigger_reset")
+    # vent
+    vent = last + 7
     c.key("gun", last + 6, loc=(0.0015, 0, -0.0008), rot=(0, 0.7, -0.2))
-    c.key("gun", last + 12, loc=(-0.0005, 0, 0.0002), rot=(0, -0.2, 0.05))
-    c.key("gun", 56, loc=(0, 0, 0), rot=(0, 0, 0))
-    c.glow(last + 12, 1.0)
+    c.key("gun", vent + 3, loc=(0.002, 0.0, 0.003), rot=(-6, -2.5, 0.5))
+    c.key("gun", vent + 14, loc=(-0.0005, 0, 0.0002), rot=(0, -0.2, 0.05))
+    c.key("gun", 64, loc=(0, 0, 0), rot=(0, 0, 0))
+    c.key("fx_ring", vent, rot=(step * 12, 0, 0), scale=1.0)
+    c.key("fx_ring", vent + 6, rot=(step * 16 - 15, 0, 0), scale=1.45)
+    c.key("fx_ring", vent + 16, rot=(360, 0, 0), scale=1.0)
+    c.key("fx_ring", 64, rot=(360, 0, 0), scale=1.0)
+    c.glow(vent, 1.2)
+    c.glow(vent + 5, 3.0)
+    c.glow(vent + 18, 1.0)
+    c.event(vent, "vent")
     c.shots = shots
+    c.marks = {"vent": vent + 2}
     return c
 
 
-def _pose_from_affine(A, b, H0):
-    """Pose-bone loc/rot (bone with world-aligned rest axes, head H0) for p -> A p + b."""
-    loc = b - H0 + A @ H0
-    rot = tuple(math.degrees(a) for a in A.to_euler("XYZ"))
-    return tuple(loc), rot
-
-
-def _xf(loc, rot_deg):
-    return Vector(loc), Euler(tuple(math.radians(a) for a in rot_deg), "XYZ").to_matrix()
-
-
 def make_reload(rig):
-    """Cant the rifle; the left hand pulls the mag, brings a fresh one and slaps it home;
-    then a crystal 'charge' jolt."""
-    c = Clip(rig, "Vandal_Reload", 92)
-    g = [(12, (-0.050, 0.040, -0.010), (24, 3, 8)),
-         (17, (-0.050, 0.040, -0.008), (26, 3, 8)),
+    """Crystal-pop reload: the left hand slaps the mag base and it pops out spinning; a fresh
+    mag comes up in the hand and is slapped home; then the open hand SWIPES back over the
+    crystal cluster, which flares and charges the rifle."""
+    c = Clip(rig, "Vandal_Reload", 104)
+    g = [(10, (-0.050, 0.040, -0.010), (24, 3, 8)),
+         (14, (-0.050, 0.040, -0.016), (27, 4, 8)),     # slap jolt
+         (18, (-0.050, 0.040, -0.008), (26, 3, 8)),
          (31, (-0.052, 0.045, -0.005), (27, 2, 9)),
          (44, (-0.050, 0.045, -0.008), (26, 3, 8)),
          (47, (-0.050, 0.045, -0.020), (22, 5, 8)),     # mag seated: the gun dips
-         (51, (-0.050, 0.045, -0.010), (25, 3, 8)),
-         (58, (-0.020, 0.020, -0.010), (12, 0, 4)),
-         (62, (-0.020, 0.000, -0.016), (10, 1, 3)),     # wind-up
-         (64, (-0.010, 0.030, 0.006), (6, -6, 2)),      # crystal charge jolt
-         (71, (0.000, 0.010, 0.000), (3, -2, 1)),
-         (86, (0, 0, 0), (0, 0, 0))]
+         (51, (-0.050, 0.045, -0.010), (24, 3, 8)),
+         (56, (-0.030, 0.030, 0.000), (10, -3, 4)),     # level out for the swipe
+         (64, (-0.030, 0.030, 0.002), (8, -4, 3)),
+         (69, (-0.012, 0.040, 0.010), (4, -9, 1)),      # charge jolt
+         (78, (0.000, 0.010, 0.000), (2, -2, 1)),
+         (94, (0, 0, 0), (0, 0, 0))]
     for f, off, rot in g:
         c.key("gun", f, loc=cam_vec(*off), rot=rot)
+    # index off the trigger for the whole reload
+    Clip2.fingers(c, "r", 4, finger_pose("r", "rest", 0), digits=("index",))
+    Clip2.fingers(c, "r", 9, finger_pose("r", "off"), digits=("index",))
+    Clip2.fingers(c, "r", 88, finger_pose("r", "off"), digits=("index",))
+    Clip2.fingers(c, "r", 96, finger_pose("r", "rest", 0), digits=("index",))
+    # magazine: pops out spinning (13-30), the new one rides up in the hand (32-50)
     roll = math.radians(26)
-    down = Vector((0.0, -math.sin(roll), -math.cos(roll)))      # world-down seen from the canted gun
-    drop = tuple(down * 0.42 + Vector((-0.06, 0.05, 0)))
-    mag_keys = [(15, (0, 0, 0), (0, 0, 0), "BEZIER", None),
-                (17, (0, 0, -0.012), (0, 0, 0), "BEZIER", None),
-                (30, drop, (-12, 38, 0), "CONSTANT", None),
+    down = Vector((0.0, -math.sin(roll), -math.cos(roll)))
+    mag_keys = [(12, (0, 0, 0), (0, 0, 0), "BEZIER", None),
+                (14, (0, 0, -0.016), (0, 0, 0), "BEZIER", None),
+                (30, tuple(down * 0.55 + Vector((0.08, 0.10, 0))), (-210, 70, 25), "CONSTANT", None),
                 (32, (-0.02, -0.08, -0.27), (6, -18, -10), "CUBIC", "EASE_OUT"),
                 (44, (0, 0, -0.010), (0, 0, 0), "LINEAR", None),
                 (47, (0, 0, 0.002), (0, 0, 0), "BEZIER", None),
                 (50, (0, 0, 0), (0, 0, 0), "BEZIER", None)]
     for f, loc, rot, ip, ease in mag_keys:
         c.key("mag", f, loc=loc, rot=rot, interp=ip, easing=ease)
-    # left hand: rides on the magazine's base from frame 13 to 50
     Pm = rig.pose.bones["mag"].bone.head_local
     H0 = rig.pose.bones["hand_l"].bone.head_local
     Cg = px2w(492, 214) + Vector((0.012, 0.0, -0.022))
-    Rg = Matrix.Rotation(math.radians(-25), 3, "Y") @ Matrix.Rotation(math.radians(-55), 3, "X")
+    Rg = Matrix.Rotation(math.radians(-25), 3, "Y")
 
     def grab(loc, rot):
         Lm, Rm = _xf(loc, rot)
@@ -764,33 +1250,62 @@ def make_reload(rig):
         b = Pm + Rm @ (Cg - Rg @ H0 - Pm) + Lm
         return _pose_from_affine(A, b, H0)
 
-    c.key("hand_l", 9, loc=(0, 0, 0), rot=(0, 0, 0))
-    hl = [(13, mag_keys[0]), (15, mag_keys[0]), (17, mag_keys[1]), (30, mag_keys[2]), (32, mag_keys[3]),
-          (44, mag_keys[4]), (47, mag_keys[5]), (50, mag_keys[6])]
-    for f, mk in hl:
+    # left hand: off the handguard, slap up into the mag base, drop away
+    c.key("hand_l", 4, loc=(0, 0, 0), rot=(0, 0, 0))
+    Clip2.fingers(c, "l", 4, finger_pose("l", "rest", 0))
+    Clip2.fingers(c, "l", 8, finger_pose("l", "open"))
+    loc, rot = grab((0, 0, -0.05), (0, 0, 0))
+    c.key("hand_l", 9, loc=loc, rot=rot)
+    loc, rot = grab((0, 0, 0.004), (0, 0, 0))
+    c.key("hand_l", 12, loc=loc, rot=rot)                 # slap
+    loc, rot = grab((0, 0, -0.12), (0, 0, 0))
+    c.key("hand_l", 18, loc=loc, rot=rot)
+    loc, rot = grab(mag_keys[2][1], (0, 0, 0))
+    c.key("hand_l", 30, loc=loc, rot=rot, interp="CONSTANT")
+    for f, mk in ((32, mag_keys[3]), (44, mag_keys[4]), (47, mag_keys[5]), (50, mag_keys[6])):
         loc, rot = grab(mk[1], mk[2])
-        c.key("hand_l", f, loc=loc, rot=rot, interp="CONSTANT" if f == 30 else mk[3], easing=mk[4])
-    loc, rot = grab((0, 0, -0.03), (0, 0, 0))
-    c.key("hand_l", 53, loc=loc, rot=rot)
-    c.key("hand_l", 60, loc=(0, 0, 0), rot=(0, 0, 0))
-    c.key("fx_ring", 62, rot=(0, 0, 0), scale=1.0)
-    c.key("fx_ring", 68, rot=(45, 0, 0), scale=1.35)
-    c.key("fx_ring", 86, rot=(0, 0, 0), scale=1.0)
-    for f, v in ((16, 0.55), (44, 0.6), (47, 1.5), (55, 1.0), (62, 0.7), (64, 3.0), (78, 1.0)):
+        c.key("hand_l", f, loc=loc, rot=rot, interp=mk[3], easing=mk[4])
+    Clip2.fingers(c, "l", 28, finger_pose("l", "open"))
+    Clip2.fingers(c, "l", 32, finger_pose("l", "half"))
+    Clip2.fingers(c, "l", 46, finger_pose("l", "half"))
+    Clip2.fingers(c, "l", 48, finger_pose("l", "open"))       # palm slap: fingers fly open
+    # swipe: open palm slides back along the left flank, across the side crystal burst
+    Rs = _frame_rot(HANDS["l"].dir_world((1, 0, 0)), -HANDS["l"].back,
+                    Vector((1, 0, 0.12)), Vector((0, -1, 0)))
+    eul = tuple(math.degrees(a) for a in Rs.to_euler("XYZ"))
+    c.key("forearm_l", 50, rot=(0, 0, 0))
+    for f, px in ((54, 360), (57, 450), (61, 560), (63, 610)):
+        tgt = px2w(px - 70, 72, 0.052)
+        c.key("hand_l", f, loc=tuple(tgt - H0), rot=eul)
+        forearm_aim(c, "l", f, eul)
+    c.key("forearm_l", 72, rot=(0, 0, 0))
+    Clip2.fingers(c, "l", 54, finger_pose("l", "open"))
+    Clip2.fingers(c, "l", 63, finger_pose("l", "open"))
+    c.key("hand_l", 72, loc=(0, 0, 0.006), rot=(0, 0, 0))
+    c.key("hand_l", 76, loc=(0, 0, 0), rot=(0, 0, 0))
+    Clip2.fingers(c, "l", 74, finger_pose("l", "tight"))
+    Clip2.fingers(c, "l", 80, finger_pose("l", "rest", 0))
+    c.key("fx_ring", 54, rot=(0, 0, 0), scale=1.0)
+    c.key("fx_ring", 64, rot=(300, 0, 0), scale=1.35)
+    c.key("fx_ring", 72, rot=(360, 0, 0), scale=1.0)
+    c.key("fx_ring", 104, rot=(360, 0, 0), scale=1.0)
+    for f, v in ((14, 2.0), (18, 0.55), (44, 0.6), (47, 1.5), (52, 0.8), (57, 1.6), (63, 2.6), (69, 3.4),
+                 (84, 1.0)):
         c.glow(f, v)
-    for f, k in ((4, "cloth"), (12, "cloth"), (15, "mag_release"), (18, "mag_slide"), (28, "whoosh_s"),
-                 (36, "mag_drop"), (40, "mag_slide_in"), (46, "mag_insert"), (52, "cloth"), (57, "charge_up"),
-                 (64, "charge_hit"), (64, "shimmer"), (74, "cloth")):
+    for f, k in ((3, "cloth"), (8, "cloth"), (12, "pop"), (16, "whoosh_s"), (38, "mag_drop"),
+                 (36, "mag_slide_in"), (47, "mag_insert"), (52, "cloth"), (55, "swipe"),
+                 (69, "charge_hit"), (69, "shimmer"), (74, "grab"), (95, "trigger_touch")):
         c.event(f, k)
-    c.marks = {"mag_seat": 47, "charge": 64}
+    c.marks = {"mag_seat": 47, "charge": 69, "pop": 13, "swipe": (54, 63)}
     return c
 
 
 def make_inspect(rig):
-    """Present the left flank, barrel-roll to the right flank, crystals flare, roll home."""
-    c = Clip(rig, "Vandal_Inspect", 150)
-    # Each pose is given as a rotation plus where the gun's centre should sit: a point on
-    # the view axis `dist` metres in front of the camera (with a small screen offset).
+    """The left hand lets go; the right wrist presents the left flank while the floating
+    crystals rise into a halo around the barrel; the left index traces along the flank; the
+    rifle flips to its right flank; the trigger finger taps the guard twice; the halo snaps
+    back into place with a flare."""
+    c = Clip(rig, "Vandal_Inspect", 156)
     cam, fwd, right, up = cam_frame()
     pivot = rig.pose.bones["gun"].bone.head_local
     centre = Vector(px2w(500, 95))
@@ -800,46 +1315,58 @@ def make_inspect(rig):
         R = Euler(tuple(math.radians(a) for a in rot), "XYZ").to_matrix()
         return tuple(target - (pivot + R @ (centre - pivot)))
 
-    # positive roll tilts the left flank up towards the (higher) camera; +180 shows the right flank
-    g = [(24, (18, -4, 34), 0.66, 0.03, -0.03),
-         (52, (22, -2, 31), 0.65, 0.03, -0.025),
-         (64, (26, -3, 31), 0.65, 0.03, -0.025),
+    g = [(26, (18, -4, 34), 0.66, 0.03, -0.03),
+         (40, (22, -2, 31), 0.65, 0.03, -0.025),
+         (62, (24, -3, 31), 0.65, 0.03, -0.025),
          (86, (200, -2, 33), 0.67, 0.03, -0.025),
-         (110, (194, -4, 30), 0.66, 0.03, -0.03)]
-    Pg = pivot
-    H0 = rig.pose.bones["hand_l"].bone.head_local
-    away = cam + fwd * 0.30 - up * 0.45 - right * 0.12          # left hand drops out of frame
-
-    def hand_away(loc, rot):
-        L, R = _xf(loc, rot)
-        return tuple(Pg + R.transposed() @ (away - L - Pg) - H0)
-
+         (112, (194, -4, 30), 0.66, 0.03, -0.03)]
     for f, rot, dist, dx, dz in g:
-        loc = present(rot, dist, dx, dz)
-        c.key("gun", f, loc=loc, rot=rot)
-        c.key("hand_l", f, loc=hand_away(loc, rot), rot=(0, 0, 0))
-    c.key("hand_l", 10, loc=hand_away(*_lerp_pose((0, 0, 0), (0, 0, 0), present(g[0][1], *g[0][2:]), g[0][1], 0.35)),
-          rot=(0, 0, 0))
-    c.key("gun", 134, loc=(0, 0, 0), rot=(360, 0, 0))
-    c.key("gun", 150, loc=(0, 0, 0), rot=(360, 0, 0))
-    c.key("hand_l", 126, loc=hand_away((0.02, 0, -0.01), (330, 0, 0)), rot=(0, 0, 0))
+        c.key("gun", f, loc=present(rot, dist, dx, dz), rot=rot)
+    c.key("gun", 136, loc=(0, 0, 0), rot=(360, 0, 0))
+    c.key("gun", 156, loc=(0, 0, 0), rot=(360, 0, 0))
+    away = cam + fwd * 0.30 - up * 0.55 - right * 0.12
+    # left hand: away (1-38), traces the flank (42-62), away again (66-126), home (140)
+    c.key("hand_l", 1, loc=(0, 0, 0), rot=(0, 0, 0))
+    Clip2.fingers(c, "l", 1, finger_pose("l", "rest", 0))
+    Clip2.fingers(c, "l", 6, finger_pose("l", "open"))
+    Clip2.lock(c, "hand_l", [10, 18, 26, 34, 38], _away_world(rig, "hand_l", away), aim_arm=True)
+    H0 = rig.pose.bones["hand_l"].bone.head_local
+    Rt = _frame_rot(HANDS["l"].dir_world((1, 0, 0)), -HANDS["l"].back,
+                    Vector((1, 0, 0.15)), Vector((0, -1, 0)))
+    eul = tuple(math.degrees(a) for a in Rt.to_euler("XYZ"))
+    for f, px in ((42, 600), (48, 520), (55, 420), (62, 330)):
+        tgt = px2w(px - 80, 70, 0.058)          # palm beside the flank, index reaching forward
+        c.key("hand_l", f, loc=tuple(tgt - H0), rot=eul)
+        forearm_aim(c, "l", f, eul)
+    Clip2.fingers(c, "l", 40, finger_pose("l", "point"))
+    Clip2.fingers(c, "l", 62, finger_pose("l", "point"))
+    Clip2.fingers(c, "l", 68, finger_pose("l", "open"))
+    Clip2.lock(c, "hand_l", [68, 80, 92, 104, 116, 126], _away_world(rig, "hand_l", away), aim_arm=True)
     c.key("hand_l", 140, loc=(0, 0, 0), rot=(0, 0, 0))
-    c.key("fx_ring", 62, rot=(0, 0, 0), scale=1.0)
-    c.key("fx_ring", 86, rot=(120, 0, 0), scale=1.9)
-    c.key("fx_ring", 110, rot=(250, 0, 0), scale=1.9)
-    c.key("fx_ring", 132, rot=(360, 0, 0), scale=1.0)
-    c.key("fx_ring", 150, rot=(360, 0, 0), scale=1.0)
-    for f, v in ((64, 1.2), (86, 3.2), (110, 2.2), (134, 1.0)):
+    c.key("forearm_l", 140, rot=(0, 0, 0))
+    Clip2.fingers(c, "l", 134, finger_pose("l", "open"))
+    Clip2.fingers(c, "l", 141, finger_pose("l", "tight"))
+    Clip2.fingers(c, "l", 146, finger_pose("l", "rest", 0))
+    # right index: off the trigger; two taps on the guard while the right flank is shown
+    Clip2.fingers(c, "r", 4, finger_pose("r", "off"), digits=("index",))
+    for f, pose in ((92, "off"), (95, "tap"), (98, "off"), (101, "tap"), (104, "off"), (140, "off")):
+        Clip2.fingers(c, "r", f, finger_pose("r", pose), digits=("index",))
+    Clip2.fingers(c, "r", 148, finger_pose("r", "rest", 0), digits=("index",))
+    # halo
+    c.key("fx_ring", 20, rot=(0, 0, 0), scale=1.0)
+    c.key("fx_ring", 40, rot=(150, 0, 0), scale=1.75)
+    c.key("fx_ring", 86, rot=(420, 0, 0), scale=1.75)
+    c.key("fx_ring", 118, rot=(600, 0, 0), scale=1.75)
+    c.key("fx_ring", 130, rot=(720, 0, 0), scale=0.92)
+    c.key("fx_ring", 136, rot=(720, 0, 0), scale=1.0)
+    c.key("fx_ring", 156, rot=(720, 0, 0), scale=1.0)
+    for f, v in ((26, 1.3), (40, 2.0), (86, 2.4), (118, 1.8), (130, 3.6), (142, 1.0)):
         c.glow(f, v)
-    for f, k in ((2, "cloth"), (4, "whoosh"), (62, "whoosh"), (80, "shimmer"), (112, "whoosh"),
-                 (128, "cloth"), (133, "settle")):
+    for f, k in ((2, "cloth"), (5, "whoosh"), (24, "shimmer"), (44, "cloth"), (64, "whoosh"), (95, "tap"),
+                 (101, "tap"), (114, "whoosh"), (129, "lock"), (136, "grab"), (147, "trigger_touch")):
         c.event(f, k)
-    c.marks = {"flare": 86}
+    c.marks = {"flare": 129}
     return c
-
-
-def _lerp_pose(l0, r0, l1, r1, t):
-    return (tuple(a + (b - a) * t for a, b in zip(l0, l1)), tuple(a + (b - a) * t for a, b in zip(r0, r1)))
 
 
 def build_animation(rig):
@@ -1161,10 +1688,10 @@ def _box(coll, name, size, loc, mat, parent):
     return ob
 
 
-def _crystal_obj(coll, name, length, radius, mat, loc=(0, 0, -60), sides=4, parent=None):
+def _crystal_obj(coll, name, length, radius, mat, loc=(0, 0, -60), sides=4, parent=None, forward=False):
     V, Fc = [], []
-    crystal(V, Fc, Vector((-length * 0.5, 0, 0)), (1, 0, 0), length, radius, sides=sides, mid=0.4,
-            rng=random.Random(len(name)))
+    crystal(V, Fc, Vector((0 if forward else -length * 0.5, 0, 0)), (1, 0, 0), length, radius, sides=sides,
+            mid=0.12 if forward else 0.4, rng=random.Random(len(name)))
     me = bpy.data.meshes.new(name)
     me.from_pydata([tuple(v) for v in V], [], Fc)
     me.materials.append(mat)
@@ -1366,16 +1893,32 @@ def build_vfx(scene, rig, piv, timeline, clips, end):
     _bone_child(e, rig, "gun", muzzle)
     _particles(e, "MuzzleSparks", 26 * len(shoot.shots), g0, g0 + span, int(7 * TS), spark, 1.0, 0.6,
                vel=(5.0, 0, 0), vel_rand=2.6, grav=0.4, damp=0.1, life_rand=0.7, seed=1)
-    # tracers: one per shot, flying to the crosshair
+    # tracers: one keyed streak per shot, from the muzzle's real position at that frame
     cam, fwd, right, up = cam_frame()
     aim = cam + fwd * 40.0
-    e = _emitter(coll, "Emit_Tracers", 0.001)
-    _bone_child(e, rig, "gun", muzzle)
-    d = (aim - muzzle).normalized()
-    e.matrix_parent_inverse = e.matrix_parent_inverse @ Matrix.Translation(muzzle) @ \
-        d.to_track_quat("X", "Z").to_matrix().to_4x4() @ Matrix.Translation(-muzzle)
-    _particles(e, "Tracers", len(shoot.shots), g0, g0 + span, int(6 * TS), tracer, 1.0, 0.1,
-               vel=(60.0, 0, 0), vel_rand=0.0, grav=0.0, life_rand=0.0, seed=2)
+    scene.frame_set(g0)
+    for k, f30 in enumerate(shoot.shots):
+        g = to_global(timeline, clips, "shoot", f30)
+        scene.frame_set(g)
+        pb = rig.pose.bones["flash"]
+        m0 = rig.matrix_world @ pb.head
+        cam_w = scene.camera.matrix_world.translation
+        cam_f = -(scene.camera.matrix_world.to_3x3() @ Vector((0, 0, 1)))
+        tgt = cam_w + cam_f * 40.0
+        d = (tgt - m0).normalized()
+        ob = _crystal_obj(coll, f"Tracer_{k:02d}", 1.4, 0.007, tracer_m, sides=6, forward=True)
+        ob.rotation_euler = d.to_track_quat("X", "Z").to_euler()
+        speed = 70.0 / FPS
+        for fr, pos, sc in ((g - 1, m0, 0.0), (g, m0, 1.0), (g + 7, m0 + d * speed * 7, 1.0),
+                            (g + 8, m0 + d * speed * 8, 0.0)):
+            ob.location = pos
+            ob.scale = (sc, sc, sc)
+            ob.keyframe_insert("location", frame=fr)
+            ob.keyframe_insert("scale", frame=fr)
+        for fc in _fcurves(ob):
+            for kp in fc.keyframe_points:
+                kp.interpolation = "CONSTANT" if fc.data_path == "scale" else "LINEAR"
+    scene.frame_set(1)
     # crystal casings ejected to the right, spinning, falling
     port = px2w(600, 70, -0.026)
     e = _emitter(coll, "Emit_Casings", 0.002)
@@ -1391,12 +1934,21 @@ def build_vfx(scene, rig, piv, timeline, clips, end):
                grav=0.25, damp=0.15, emit_from="FACE", seed=4)
     for key, f30, name, count in (("reload", r.marks["charge"], "ChargeBurst", 90),
                                   ("equip", clips["equip"].marks["ignite"], "IgniteBurst", 70),
-                                  ("inspect", clips["inspect"].marks["flare"], "FlareBurst", 60)):
+                                  ("inspect", clips["inspect"].marks["flare"], "FlareBurst", 60),
+                                  ("shoot", clips["shoot"].marks["vent"], "VentBurst", 80),
+                                  ("reload", r.marks["pop"], "PopBurst", 45)):
         gc = to_global(timeline, clips, key, f30)
         e = _emitter(coll, f"Emit_{name}", 0.03)
         _bone_child(e, rig, "gun", px2w(600, 55, 0.0))
         _particles(e, name, count, gc, gc + 2, int(26 * TS), dust, 1.0, 0.7, normal=1.1, vel_rand=0.6,
                    grav=0.0, damp=0.25, emit_from="FACE", seed=5)
+    # reload swipe: sparkles trail the left hand as it sweeps over the crystals
+    a_, b_ = r.marks["swipe"]
+    e = _emitter(coll, "Emit_SwipeTrail", 0.02)
+    _bone_child(e, rig, "hand_l", rig.data.bones["hand_l"].head_local.copy())
+    _particles(e, "SwipeTrail", 140, to_global(timeline, clips, "reload", a_),
+               to_global(timeline, clips, "reload", b_), int(18 * TS), mote, 1.6, 0.6, vel_rand=0.05,
+               grav=0.0, damp=0.5, emit_from="FACE", align_vel=False, seed=8)
     # inspect: sparkle trails behind the floating crystals
     ga, gb = [(a, b) for k, a, b in timeline if k == "inspect"][0]
     for b in ("fx1", "fx2", "fx3"):
@@ -1575,6 +2127,29 @@ def synth_audio(events, n_frames, path):
             place(whoosh(0.5, 0.28), s_, -0.1)
         elif kind == "whoosh_s":
             place(whoosh(0.3, 0.18, 250, 2500), s_, 0.1)
+        elif kind == "catch":
+            place(mix(thunk(140, 0.09, 0.7), click(0.03, 400, 4000, 0.5, tau=0.008)), s_, 0.25)
+            place(cloth(0.14, 0.35), s_, 0.25)
+        elif kind == "trigger_touch":
+            place(click(0.01, 2500, 9000, 0.18), s_, 0.25)
+        elif kind == "vent":
+            t = t_(1.0)
+            hiss = band(noise(1.0), 2500, 9500) * np.minimum(t / 0.03, 1) * np.exp(-t / 0.4) * 0.4
+            place(hiss, s_, 0.0)
+            place(shimmer(1.3, 0.22), s_ + 0.05, 0.0)
+            place(whoosh(0.5, 0.18, 120, 900), s_, 0.0)
+        elif kind == "pop":
+            place(charge_hit(0.45), s_, -0.1)
+            place(click(0.02, 1500, 9000, 0.8), s_, -0.1)
+            place(tink() * 0.6, s_ + 0.02, -0.2)
+        elif kind == "swipe":
+            place(cloth(0.35, 0.32), s_, 0.0)
+            place(charge_up(0.32, 0.28), s_ + 0.05, 0.0)
+        elif kind == "tap":
+            place(mix(click(0.012, 1500, 8000, 0.4), thunk(1800, 0.03, 0.12)), s_, 0.25)
+        elif kind == "lock":
+            place(mix(click(0.03, 500, 5000, 0.8), thunk(150, 0.08, 0.6)), s_, 0.0)
+            place(shimmer(1.1, 0.22), s_, 0.0)
         elif kind == "settle":
             place(mix(click(0.03, 500, 5000, 0.6), thunk(160, 0.06, 0.4)), s_, 0.15)
             place(shimmer(0.8, 0.08), s_, 0.0)
@@ -1722,6 +2297,7 @@ def render_sheet(scene, args, rig, coll, body):
 
 def build(args):
     load_trace()
+    trigger_setup()
     piv = pivots()
     scene = bpy.context.scene
     scene.name = "Vandal"
@@ -1741,7 +2317,14 @@ def build(args):
     flash = build_flash("Vandal_MuzzleFlash", mats["flash"], coll, piv)
     for ob in (body, flash):
         skin(ob, rig)
-    hands = build_hands(coll, rig, hand_materials())
+    build_trigger(coll, rig, {"trigger": trigger_material()})
+    global HANDS, FINGER_BONES
+    hand_obs, HANDS, FINGER_BONES = build_hands(coll, rig, hand_materials(), body)
+    for side in FINGER_BONES.values():
+        for digit in DIGITS:
+            for nm in side[digit]:
+                CHANNELS[nm] = ("rotation_euler",)
+        CHANNELS[side["forearm"]] = ("rotation_euler",)
     add_bob_drivers(rig)
     clips, timeline, sfx, end = build_animation(rig)
     build_world(scene)
@@ -1828,7 +2411,7 @@ def export_glb(coll, path):
         if ob.type in {"MESH", "ARMATURE"}:
             ob.select_set(True)
     bpy.ops.export_scene.gltf(filepath=path, use_selection=True, export_animations=True,
-                              export_animation_mode="ACTIONS", export_force_sampling=True)
+                              export_animation_mode="ACTIONS", export_force_sampling=True, export_apply=True)
     log("wrote", path)
 
 
