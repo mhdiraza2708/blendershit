@@ -66,8 +66,8 @@ Delete `cache/sky_paint.exr` after changing the sky code; it is regenerated on t
 
 **Video:** [`renders/sunset_rider_walk.mp4`](renders/sunset_rider_walk.mp4) is a 6-second
 preview at 960 × 496, 24 fps, EEVEE. It was rendered on a CPU-only machine through Mesa's
-software OpenGL, at about 47 s per frame, so it uses lighter grass and fewer samples than
-the .blend.
+software OpenGL, at about 40 s per frame. It uses lighter grass, 4 samples and cheaper
+shadows than the .blend.
 
 `sunset_rider_anim.py` builds the same shot and brings it to life:
 
@@ -89,8 +89,8 @@ frames 1–144, everything packed. Open it and press **Ctrl+F12** to render the 
 
 ```bash
 # the preview video (software GL settings)
-blender -b -P sunset_rider_anim.py -- --res 960x496 --samples 12 --grass 170 \
-    --video renders/sunset_rider_walk.mp4
+blender -b -P sunset_rider_anim.py -- --res 960x496 --samples 4 --grass 170 \
+    --fast-shadows --video renders/sunset_rider_walk.mp4
 
 # full quality on a GPU
 blender -b -P sunset_rider_anim.py -- --video walk_1080.mp4
@@ -102,12 +102,15 @@ blender -b -P sunset_rider_anim.py -- --debug-close --grass 0 --frames 1 31
 
 Options: `--engine eevee|cycles`, `--seconds`, `--fps`, `--res`, `--samples`, `--grass`
 (blades per m²), `--clump` (blades per grass instance), `--no-grass-wind`, `--frames A B`,
-`--frames-dir`, `--video PATH.mp4`, `--save PATH.blend`. Frame rendering is resumable;
+`--frames-dir`, `--video PATH.mp4`, `--save PATH.blend`, `--vol-samples N` (volume
+slices), `--fast-shadows` (only the key sun casts shadows, at half resolution). Frame rendering is resumable;
 finished frames are skipped.
 
-Rendered EEVEE frames re-sync the whole scene every frame, so grass triangle count drives
-the time. That's why the animation instances clumps of about 24 blades instead of single
-blades.
+Without a GPU, shadow maps are most of the frame time; measured on 4 CPU cores
+at 3 samples: 177 s with everything on, 80 s with `--fast-shadows`, 12 s with shadows off.
+Grass triangle count comes next, because EEVEE re-syncs the scene and redraws every shadow
+page each frame. That's why the animation instances clumps of about 24 blades instead of
+single blades.
 
 ## Notes and limits
 

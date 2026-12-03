@@ -54,6 +54,9 @@ def parse_args():
     p.add_argument("--frames", type=int, nargs=2, default=None, help="render only this range")
     p.add_argument("--frames-dir", default=os.path.join(HERE, "cache", "frames"))
     p.add_argument("--video", default=None, help="encode the frames to this .mp4")
+    p.add_argument("--vol-samples", type=int, default=64, help="EEVEE volume slices")
+    p.add_argument("--fast-shadows", action="store_true",
+                   help="only the key sun casts shadows, at half resolution (~2x faster)")
     p.add_argument("--save", default=None)
     p.add_argument("--fbx", default=B.FBX)
     p.add_argument("--debug-close", action="store_true", help="lit side view of the walk, Cycles")
@@ -422,13 +425,14 @@ def animate_dust(f0, f1, fps):
 # --------------------------------------------------------------------------
 # engine
 # --------------------------------------------------------------------------
-def setup_eevee(sc, samples):
+def setup_eevee(sc, samples, vol_samples=64, fast_shadows=False):
     sc.render.engine = "BLENDER_EEVEE_NEXT"
     e = sc.eevee
     for attr, val in (("taa_render_samples", samples), ("use_shadows", True),
                       ("shadow_ray_count", 2), ("shadow_step_count", 6),
+                      ("shadow_resolution_scale", 0.5 if fast_shadows else 1.0),
                       ("volumetric_start", 2.0), ("volumetric_end", 620.0),
-                      ("volumetric_tile_size", "8"), ("volumetric_samples", 64),
+                      ("volumetric_tile_size", "8"), ("volumetric_samples", vol_samples),
                       ("volumetric_sample_distribution", 0.9),
                       ("use_volumetric_shadows", True), ("use_raytracing", False),
                       ("use_bloom", False)):
@@ -436,6 +440,14 @@ def setup_eevee(sc, samples):
             setattr(e, attr, val)
         except (AttributeError, TypeError):
             pass
+    if fast_shadows:
+        # software GL: shadow maps dominate the frame time. Only the key sun casts,
+        # at a coarser page size; this looks nearly identical in this backlit shot
+        for L in bpy.data.lights:
+            if L.name == "Sun":
+                L.shadow_maximum_resolution = 0.02
+            else:
+                L.use_shadow = False
     sc.render.hair_type = "STRIP"
     sc.render.hair_subdiv = 1
     # EEVEE has no Principled Hair: a backlit translucent strand shader instead
@@ -536,7 +548,7 @@ def main():
         for n in ("HazeLow", "HazeMid", "Dust"):
             bpy.data.objects.remove(bpy.data.objects[n])
     if a.engine == "eevee":
-        setup_eevee(sc, a.samples)
+        setup_eevee(sc, a.samples, a.vol_samples, a.fast_shadows)
     sc.frame_set(f0)
 
     if a.save:
