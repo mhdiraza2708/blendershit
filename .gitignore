@@ -8,3 +8,5 @@ renders/*.log
 !iphone18_pro/*.blend
 iphone18_pro/renders/*_frames/
 iphone18_pro/renders/*.log
+sunset_rider/cache/
+!sunset_rider/*.blend
