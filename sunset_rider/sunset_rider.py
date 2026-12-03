@@ -473,7 +473,33 @@ def blade_mesh(name, h, w, bend, segs=5, seed=0, head=False):
     return me
 
 
-def build_grass(density):
+def clump_mesh(name, blade, n, seed=0, radius=0.16):
+    """n copies of a blade scattered in a disc: one instance instead of n (EEVEE)."""
+    rnd = random.Random(seed * 101 + 7)
+    bm = bmesh.new()
+    for _ in range(n):
+        r = radius * math.sqrt(rnd.random())
+        a = rnd.uniform(0, 2 * math.pi)
+        m = (Matrix.Translation((r * math.cos(a), r * math.sin(a), 0))
+             @ Matrix.Rotation(rnd.uniform(0, 2 * math.pi), 4, "Z")
+             @ Matrix.Rotation(rnd.uniform(-0.3, 0.3), 4, "X")
+             @ Matrix.Diagonal((1, 1, rnd.uniform(0.6, 1.35), 1)))
+        tmp = bmesh.new()
+        tmp.from_mesh(blade)
+        bmesh.ops.transform(tmp, matrix=m, verts=tmp.verts)
+        me_t = bpy.data.meshes.new("tmp")
+        tmp.to_mesh(me_t)
+        tmp.free()
+        bm.from_mesh(me_t)
+        bpy.data.meshes.remove(me_t)
+    me = bpy.data.meshes.new(name)
+    bm.to_mesh(me)
+    bm.free()
+    bpy.data.meshes.remove(blade)
+    return me
+
+
+def build_grass(density, x_extra=(0.0, 0.0), clump=1, y_max=95.0):
     coll = new_coll("GrassBlades", hide=True)
     mat = bpy.data.materials.new("Grass")
     mat.use_nodes = True
@@ -512,18 +538,20 @@ def build_grass(density):
         head = i >= 8
         me = blade_mesh(f"blade{i}", h=0.13 if not head else 0.19, w=0.005 if not head else 0.0025,
                         bend=random.Random(i).uniform(0.1, 0.45), seed=i, head=head)
+        if clump > 1:
+            me = clump_mesh(f"clump{i}", me, clump, seed=i)
         me.materials.append(mat)
         ob = bpy.data.objects.new(f"blade{i}", me)
         coll.objects.link(ob)
         blades.append(ob)
 
     # emitter: a wedge covering the view cone out to ~95 m, plus a band at the horse
-    ys = np.linspace(2.5, 95, 120)
+    ys = np.linspace(2.5, y_max, 120)
     verts, faces = [], []
     nx = 40
     for y in ys:
         half = 0.9 + y * 0.175
-        for x in np.linspace(-half, half, nx):
+        for x in np.linspace(-half - x_extra[0], half + x_extra[1], nx):
             verts.append((x, y, float(ground_height(x, y))))
     for j in range(len(ys) - 1):
         for i in range(nx - 1):
@@ -540,7 +568,7 @@ def build_grass(density):
     go = N.new("NodeGroupOutput")
     dist = N.new("GeometryNodeDistributePointsOnFaces")
     dist.distribute_method = "RANDOM"
-    dist.inputs["Density"].default_value = density
+    dist.inputs["Density"].default_value = density / clump
     dist.inputs["Seed"].default_value = 4
     L.new(gi.outputs[0], dist.inputs["Mesh"])
     ci = N.new("GeometryNodeCollectionInfo")
@@ -619,7 +647,23 @@ def lerpv(a, b, t):
     return tuple(a[i] + (b[i] - a[i]) * t for i in range(3))
 
 
-def build_horse_mesh(name="HorseBody"):
+FORE_R = [0.12, 0.10, 0.062, 0.054, 0.052, 0.064]
+HIND_R = [0.15, 0.12, 0.066, 0.054, 0.052, 0.064]
+# neutral standing legs, used for the rigged / animated horse
+# (shoulder|hip, elbow|stifle, knee|hock, fetlock, coronet, toe)
+LEGS_STAND = {
+    "LF": [(0.60, 0.15, 1.10), (0.52, 0.16, 0.90), (0.56, 0.15, 0.51), (0.56, 0.15, 0.20),
+           (0.59, 0.15, 0.08), (0.63, 0.15, 0.015)],
+    "RF": [(0.60, -0.15, 1.10), (0.52, -0.16, 0.90), (0.56, -0.15, 0.51), (0.56, -0.15, 0.20),
+           (0.59, -0.15, 0.08), (0.63, -0.15, 0.015)],
+    "LH": [(-0.55, 0.19, 1.00), (-0.45, 0.20, 0.92), (-0.70, 0.17, 0.56), (-0.66, 0.16, 0.21),
+           (-0.63, 0.16, 0.08), (-0.59, 0.16, 0.015)],
+    "RH": [(-0.55, -0.19, 1.00), (-0.45, -0.20, 0.92), (-0.70, -0.17, 0.56), (-0.66, -0.16, 0.21),
+           (-0.63, -0.16, 0.08), (-0.59, -0.16, 0.015)],
+}
+
+
+def build_horse_mesh(name="HorseBody", stand=False):
     S = Sculpt()
     E = S.ellipsoid
     # trunk
@@ -680,6 +724,8 @@ def build_horse_mesh(name="HorseBody"):
         ([(-0.58, -0.19, 1.00), (-0.50, -0.20, 0.92), (-0.84, -0.17, 0.57), (-0.95, -0.16, 0.23),
           (-0.99, -0.16, 0.10), (-1.02, -0.16, 0.02)], [0.15, 0.12, 0.066, 0.054, 0.052, 0.064]),
     ]
+    if stand:
+        legs = [(LEGS_STAND[k], FORE_R if k.endswith("F") else HIND_R) for k in LEGS_STAND]
     for pts, rad in legs:
         S.chain(pts, rad)
         # forearm / gaskin muscle
@@ -890,8 +936,8 @@ def build_tail_mane(horse, mat):
     return tail, mane
 
 
-def build_horse(coll_parent=None):
-    horse = build_horse_mesh("Horse")
+def build_horse(stand=False):
+    horse = build_horse_mesh("Horse", stand=stand)
     assign(horse, horse_material())
     return horse
 

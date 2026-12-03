@@ -62,6 +62,53 @@ Or open the prebuilt `sunset_rider.blend` and press **F12**.
 
 Delete `cache/sky_paint.exr` after changing the sky code; it is regenerated on the next run.
 
+## Animation (EEVEE)
+
+**Video:** [`renders/sunset_rider_walk.mp4`](renders/sunset_rider_walk.mp4) is a 6-second
+preview at 960 × 496, 24 fps, EEVEE. It was rendered on a CPU-only machine through Mesa's
+software OpenGL, at about 47 s per frame, so it uses lighter grass and fewer samples than
+the .blend.
+
+`sunset_rider_anim.py` builds the same shot and brings it to life:
+
+- **Horse rig.** The horse is re-sculpted standing, then rigged with body, neck, head and
+  tail bones plus three bones per leg. It's skinned with distance-based weights.
+- **Walk cycle.** A 4-beat lateral walk (LH, LF, RH, RF; 1.3 s stride; 0.72 m/s) with
+  each hoof planted through its stance and lifted and curled through its swing. Each leg
+  is solved with analytic 2-bone IK. On top of that: body bob and roll, a head nod twice
+  per stride, and tail sway.
+- **Rider.** Rides the horse's body bone, with a small settle of the torso and head on
+  each step.
+- **Wind.** Geometry nodes ripple the banner, sway the grass and flutter the tail and mane.
+  The dust drifts.
+- **Camera.** Dollies along at 82 % of the horse's speed, so the rider drifts slowly across
+  the sun while the army and hill show parallax.
+
+`sunset_rider_anim.blend` is prebuilt for a GPU: EEVEE, 1920 × 992, 64 samples, full grass,
+frames 1–144, everything packed. Open it and press **Ctrl+F12** to render the animation.
+
+```bash
+# the preview video (software GL settings)
+blender -b -P sunset_rider_anim.py -- --res 960x496 --samples 12 --grass 170 \
+    --video renders/sunset_rider_walk.mp4
+
+# full quality on a GPU
+blender -b -P sunset_rider_anim.py -- --video walk_1080.mp4
+
+# a few frames, or the lit side view for checking the gait (Cycles)
+blender -b -P sunset_rider_anim.py -- --frames 1 3 --res 640x331
+blender -b -P sunset_rider_anim.py -- --debug-close --grass 0 --frames 1 31
+```
+
+Options: `--engine eevee|cycles`, `--seconds`, `--fps`, `--res`, `--samples`, `--grass`
+(blades per m²), `--clump` (blades per grass instance), `--no-grass-wind`, `--frames A B`,
+`--frames-dir`, `--video PATH.mp4`, `--save PATH.blend`. Frame rendering is resumable;
+finished frames are skipped.
+
+Rendered EEVEE frames re-sync the whole scene every frame, so grass triangle count drives
+the time. That's why the animation instances clumps of about 24 blades instead of single
+blades.
+
 ## Notes and limits
 
 - The horse is procedural, built from primitives. It reads well as a backlit silhouette
