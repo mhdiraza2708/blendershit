@@ -56,7 +56,13 @@ const ui = createUI({
     else if (c === 'KeyH' && state === 'photo') ui.toggleHint(); else if (c === 'Escape') { if (state === 'photo') setState('drive'); else if (state === 'drive') { race.on = false; setState('menu', 'Two laps of a 2.8 km coast road against four rivals.'); } }
   },
 });
-ui.buildPanel(post, { resolution(v) { post.Q.pixelRatio = v; resize(); } });
+// Resolution looks after itself until the player picks one: below 50 fps it steps down, to 55% of the starting value at most.
+const auto = { on: !params.has('pr') && !manual, base: post.Q.pixelRatio, t: 0, n: 0 };
+function autoResolution(raw) {
+  if (!auto.on || raw > 3 || document.hidden) return; auto.t += raw; auto.n++; if (auto.t < 2.5) return;
+  const rate = auto.n / auto.t; auto.t = auto.n = 0; if (rate < 50 && post.Q.pixelRatio > auto.base * .55) { post.Q.pixelRatio = Math.max(auto.base * .55, post.Q.pixelRatio * clamp(Math.sqrt(rate / 60), .7, .92)); resize(); }
+}
+ui.buildPanel(post, { get auto() { return auto.on; }, resolution(v) { auto.on = v === 0; post.Q.pixelRatio = v || auto.base; resize(); } });
 canvas.addEventListener('pointermove', (e) => { if (state === 'photo' && e.buttons) { photo.yaw -= e.movementX * .005; photo.pitch = clamp(photo.pitch + e.movementY * .004, -.02, 1.3); } });
 canvas.addEventListener('wheel', (e) => { if (state === 'photo') { photo.dist = clamp(photo.dist * Math.exp(e.deltaY * .001), 3.4, 16); } }, { passive: true });
 
@@ -98,7 +104,7 @@ function resize() { post.resize(innerWidth, innerHeight); } addEventListener('re
 
 let last = performance.now();
 function frame(now) {
-  requestAnimationFrame(frame); const raw = (now - last) / 1000; last = now; const dt = clamp(raw, .001, .05); fps = damp(fps, 1 / Math.max(raw, .001), 2, dt); step(dt); draw(dt);
+  requestAnimationFrame(frame); const raw = (now - last) / 1000; last = now; const dt = clamp(raw, .001, .05); fps = damp(fps, 1 / Math.max(raw, .001), 2, dt); step(dt); draw(dt); autoResolution(raw);
   if (perf && now - perfT > 400) { perfT = now; const rows = Object.entries(post.stats), sum = rows.reduce((a, [, s]) => a + s.avg, 0); ui.perf(`${fps.toFixed(0)} fps, ${renderer.info.render.calls} draws, ${(renderer.info.render.triangles / 1e6).toFixed(1)}M triangles\n${rows.map(([k, s]) => k.padEnd(20) + s.avg.toFixed(2).padStart(7) + ' ms').join('\n')}\n${'all passes'.padEnd(20)}${sum.toFixed(2).padStart(7)} ms`); }
 }
 

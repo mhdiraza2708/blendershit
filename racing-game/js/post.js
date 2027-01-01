@@ -153,8 +153,9 @@ export function createPipeline(renderer, scene, camera, world, light, opts = {})
   }
 
   // ---- Timing: GPU timer queries where the browser has them, otherwise finish-and-measure on request.
-  const gl = renderer.getContext(), ext = gl.getExtension('EXT_disjoint_timer_query_webgl2'), stats = {}, open = []; let timing = false, sync = false; const one = new Uint8Array(4), oneF = new Float32Array(4);
-  const flush = () => { const rt = renderer.getRenderTarget(); gl.finish(); if (rt && rt.texture.type === HF && !rt.samples) gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.FLOAT, oneF); else if (!rt) gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, one); };
+  const gl = renderer.getContext(), ext = gl.getExtension('EXT_disjoint_timer_query_webgl2'), stats = {}, open = []; let timing = false, sync = false; const one = new Uint8Array(4);
+  // Reading one pixel from a tiny target makes the browser finish everything queued before it, MSAA targets included.
+  const flush = () => { const rt = renderer.getRenderTarget(); renderer.setRenderTarget(tiny); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, one); renderer.setRenderTarget(rt); };
   const note = (k, ms) => { const s = (stats[k] ??= { sum: 0, n: 0, avg: 0 }); s.sum += ms; s.n++; s.avg = s.avg ? s.avg * .9 + ms * .1 : ms; };
   function pass(name, fn) {
     if (!timing) return fn();

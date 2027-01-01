@@ -261,7 +261,7 @@ export function carMaterials(color = 0xd01222, detail = true) {
   textures();
   const std = (o) => patch(new THREE.MeshStandardMaterial(o));
   const paintOpts = {
-    color, metalness: .5, roughness: .4, clearcoat: 1, clearcoatRoughness: .03,
+    color, metalness: .5, roughness: .4, clearcoat: 1, clearcoatRoughness: .03, specularIntensity: .4,
     normalMap: flakeMap, normalScale: new THREE.Vector2(.28, .28),
   };
   return {

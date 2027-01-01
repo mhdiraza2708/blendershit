@@ -89,7 +89,7 @@ export function roadMaterial() {
         float rPuddle, rDamp, rGrain; vec2 rSlope;
         vec2 rot(vec2 p){ return vec2(.8*p.x - .6*p.y, .6*p.x + .8*p.y); }
         float aggregate(vec2 p){ // two scales at different angles, so the tile never lines up with itself
-          vec4 a = texture2D(uNoise, p * .62), b = texture2D(uNoise, rot(p) * .237 + .37);
+          vec4 a = texture2D(uNoise, p * 1.37), b = texture2D(uNoise, rot(p) * .523 + .37);
           return a.b * .65 + b.b * .35 + (a.g - .5) * .5; }
         float line(float d, float c, float w){ float e = fwidth(d) + .012; return 1. - smoothstep(w - e, w + e, abs(d - c)); }
         vec2 ripple(vec2 p){ vec2 c = floor(p), f = fract(p) - .5; float h = h21(c), t = fract(uTime * 1.6 + h); float r = length(f + (vec2(h, h21(c + 7.)) - .5) * .5);
@@ -100,7 +100,7 @@ export function roadMaterial() {
         rGrain = aggregate(vW.xz);
         vec4 broad = texture2D(uNoise, vW.xz * .0121), mid = texture2D(uNoise, rot(vW.xz) * .047);
         // Base asphalt, then broad patches of darker pavement that hide the repetition.
-        vec3 col = mix(vec3(.060, .061, .065), vec3(.135, .132, .128), rGrain * mix(.55, 1., fine));
+        vec3 col = mix(vec3(.068, .069, .072), vec3(.122, .120, .117), rGrain * mix(.55, 1., fine));
         float dark = smoothstep(.42, .62, broad.r * .7 + mid.a * .3);
         col *= mix(1., mix(1.12, .68, dark), uWeather);
         // Square repair patches, each with a sealed edge.
@@ -138,7 +138,7 @@ export function roadMaterial() {
         rDamp = uWet * (.55 + .45 * smoothstep(.3, .6, dip));
         col *= mix(1., .48, rDamp);
         diffuseColor.rgb = col;
-        rSlope = vec2(aggregate(vW.xz + vec2(.012, 0.)) - rGrain, aggregate(vW.xz + vec2(0., .012)) - rGrain) * fine;`)
+        rSlope = vec2(aggregate(vW.xz + vec2(.006, 0.)) - rGrain, aggregate(vW.xz + vec2(0., .006)) - rGrain) * fine * .62;`)
       .replace('#include <roughnessmap_fragment>', `
         float roughnessFactor = mix(.93 - .15 * wear - .2 * paint, .97, edge);
         roughnessFactor = mix(roughnessFactor, .50, rDamp * .8); roughnessFactor = mix(roughnessFactor, .07, rPuddle);`)
