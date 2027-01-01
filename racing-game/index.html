@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Street Racer</title>
+<style>
+  html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:system-ui,sans-serif;color:#fff}
+  canvas{display:block;width:100vw;height:100vh}
+  #hud{position:fixed;left:24px;bottom:20px;pointer-events:none;text-shadow:0 2px 6px #000}
+  #speed{font-size:64px;font-weight:800;line-height:1}
+  #speed small{font-size:18px;font-weight:600;opacity:.8;margin-left:6px}
+  #help{position:fixed;right:16px;top:12px;font-size:13px;opacity:.7;text-shadow:0 1px 4px #000}
+</style>
+<script type="importmap">
+{ "imports": { "three": "./vendor/three/three.module.js", "three/addons/": "./vendor/three/addons/" } }
+</script>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud"><div id="speed">0<small>km/h</small></div></div>
+<div id="help">WASD / arrows: drive &nbsp; Space: handbrake &nbsp; C: camera &nbsp; ?view=front|back|side to inspect the car</div>
+<script type="module" src="./js/main.js"></script>
+</body>
+</html>
