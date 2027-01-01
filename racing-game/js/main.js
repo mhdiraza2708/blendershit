@@ -49,6 +49,7 @@ function applyMode(o) { light.setMode(o); rain.visible = light.rain; rain.materi
 
 const INTRO = `Two laps of a ${(LENGTH / 1000).toFixed(1)} km coast road against four rivals.`; let wasLocked = false;
 const ui = createUI({
+  padLost: () => { if (state === 'drive') setState('pause'); },
   race: startRace, free: startFree, resume: () => setState('drive'), quit: () => { race.on = race.done = false; setState('menu', INTRO); },
   key(c) {
     const flip = (k, label) => { post.flags[k] = !post.flags[k]; ui.syncPanel(); ui.toast(`${label} ${post.flags[k] ? 'on' : 'off'}`); };
@@ -104,12 +105,14 @@ function effects(dt) {
     const go = (rate) => r() < rate * dt; if (!wet && slip > .22 && sp > 4 && go(34 * slip)) parts.puff(wv.x, y + .12, wv.z, fx * p.u * .22 + (r() - .5) * 1.6, .5 + r() * .7, fz * p.u * .22 + (r() - .5) * 1.6, 1.0 + r() * .9, .62 + slip * .5, [.62, .62, .64], t);
     if (verge && go(26)) parts.puff(wv.x, y + .05, wv.z, fx * p.u * .3 + (r() - .5) * 2, .7 + r(), fz * p.u * .3 + (r() - .5) * 2, .9 + r() * .7, .55, [.42, .33, .22], t);
     if (wet && sp > 9 && go(13 + sp * .35)) parts.puff(wv.x, y + .08, wv.z, fx * p.u * .5 + (r() - .5) * 1.5, .9 + r() * 1.2, fz * p.u * .5 + (r() - .5) * 1.5, .45 + r() * .35, .48 + sp * .006, [.34, .37, .41], t); });
+  { const verge = Math.abs(p.d) > 5.9 && sp > 4; if (p.bang > 1.2) ui.rumble(clamp(.35 + p.bang / 14), .6, true); else ui.rumble(p.boost * .45 + (p.ignite > .6 ? .4 : 0) + verge * .25, p.boost * .25 + verge * .5 + (p.slip > .25 ? p.slip * .55 : 0) + (sp > 55 ? .06 : 0)); }
   if (p.bang > 1.2) { const n = Math.min(40, p.bang * 5), s = p.scrape || 1; for (let i = 0; i < n; i++) { const k = (r() - .3) * 2.2; parts.spark(p.x + fx * k - fz * s, p.y + .25 + r() * .4, p.z + fz * k + fx * s, fx * p.u * (.5 + r() * .5) + (r() - .5) * 5, 1 + r() * 4, fz * p.u * (.5 + r() * .5) + (r() - .5) * 5, .3 + r() * .5, [14, 7, 2], p.y, t); } audio.hit?.(clamp(p.bang / 12)); } p.bang = 0;
 }
 const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
 function placeCamera(dt) {
   if (state === 'drive') { chase.place(player, t); post.flags.dof = 0; return; }
+  if (state === 'photo') { const i = ui.input(), k = (v) => (Math.abs(v ?? 0) > .12 ? v : 0); photo.yaw -= k(i.lookX) * 2.2 * dt; photo.pitch = clamp(photo.pitch + k(i.lookY) * 1.3 * dt, -.02, 1.3); photo.dist = clamp(photo.dist * Math.exp((i.brake - i.throttle) * dt), 3.4, 16); }
   if (state === 'menu') photo.yaw += dt * .05; const y = player.h + photo.yaw, cp = Math.cos(photo.pitch), near = camera.aspect > 1.2 && state === 'menu' ? .9 : 0;
   target.set(player.x, player.y + .62, player.z); camera.up.set(0, 1, 0); camera.position.set(target.x + Math.sin(y) * cp * photo.dist, Math.max(target.y + Math.sin(photo.pitch) * photo.dist, player.y + .3), target.z + Math.cos(y) * cp * photo.dist);
   target.x += Math.cos(y) * -near * 1.6; target.z -= Math.sin(y) * -near * 1.6; camera.lookAt(target); if (camera.fov !== 42) { camera.fov = 42; camera.updateProjectionMatrix(); } post.flags.dof = 1; post.flags.focus = photo.dist;
@@ -135,7 +138,7 @@ function resize() { post.resize(innerWidth, innerHeight); } addEventListener('re
 
 let last = performance.now();
 function frame(now) {
-  requestAnimationFrame(frame); const raw = (now - last) / 1000; last = now; const dt = clamp(raw, .001, .05); fps = damp(fps, 1 / Math.max(raw, .001), 2, dt); step(dt); draw(dt); autoResolution(raw);
+  requestAnimationFrame(frame); const raw = (now - last) / 1000; last = now; const dt = clamp(raw, .001, .05); ui.pad(); fps = damp(fps, 1 / Math.max(raw, .001), 2, dt); step(dt); draw(dt); autoResolution(raw);
   if (perf && now - perfT > 400) { perfT = now; const rows = Object.entries(post.stats), sum = rows.reduce((a, [, s]) => a + s.avg, 0); ui.perf(`${fps.toFixed(0)} fps, ${renderer.info.render.calls} draws, ${(renderer.info.render.triangles / 1e6).toFixed(1)}M triangles\n${rows.map(([k, s]) => k.padEnd(20) + s.avg.toFixed(2).padStart(7) + ' ms').join('\n')}\n${'all passes'.padEnd(20)}${sum.toFixed(2).padStart(7)} ms`); }
 }
 

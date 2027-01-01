@@ -19,10 +19,11 @@ floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
 const car = createCar({ detail: q.get('lod') !== '1' });
 scene.add(car.root);
 
-const views = { front: [0, .8, 4.9, .6], back: [0, .8, -4.9, .65], side: [5.2, .8, 0, .58], front34: [2.7, 1.35, 3.9, .5], rear34: [-2.6, 1.45, -3.9, .55], tail: [-1.55, .95, -3.35, .72], top: [0, 8, .01, 0] };
+const views = { front: [0, .8, 4.9, .6], back: [0, .8, -4.9, .65], side: [5.2, .8, 0, .58], front34: [2.7, 1.35, 3.9, .5], rear34: [-2.6, 1.45, -3.9, .55], tail: [-1.55, .95, -3.35, .72], top: [0, 8, .01, 0], wheel: [2.3, .5, 1.9, 0], nose: [1.5, 1.25, 3.3, 0], rear: [-.25, .75, -3.6, 0] };
 const v = views[q.get('view')] ?? views.rear34;
 const cam = new THREE.PerspectiveCamera(38, 1, .05, 100), target = new THREE.Vector3(0, v[3], 0);
 if (q.get('view') === 'tail') target.set(-.62, .70, -2.15);
+if (q.get('view') === 'wheel') target.set(.9, .40, 1.25); if (q.get('view') === 'nose') target.set(.45, .55, 1.7); if (q.get('view') === 'rear') target.set(0, .5, -2.2);
 cam.position.set(v[0], v[1], v[2]);
 const sph = new THREE.Spherical().setFromVector3(cam.position.clone().sub(target));
 addEventListener('pointermove', (e) => { if (e.buttons) { sph.theta -= e.movementX * .006; sph.phi = Math.min(1.56, Math.max(.1, sph.phi - e.movementY * .006)); draw(); } });

@@ -52,7 +52,7 @@ export function createLighting(renderer, scene, world, poolSize = 8) {
   scene.add(sun, sun.target); scene.fog = new THREE.FogExp2(0xffffff, .001);
 
   const pool = Array.from({ length: poolSize }, () => { const l = new THREE.PointLight(0xffffff, 0, 34, 2); scene.add(l); return l; });
-  const beams = [0, 1].map(() => { const l = new THREE.SpotLight(0xfff0dc, 0, 110, .36, 1, 1); scene.add(l, l.target); return l; });
+  const beams = [0, 1].map(() => { const l = new THREE.SpotLight(0xfff0dc, 0, 130, .44, 1, 1); scene.add(l, l.target); return l; });
   const tails = [-.58, .58].map(() => { const l = new THREE.SpotLight(0xff1a10, 0, 9, 1.1, 1, 1.6); scene.add(l, l.target); return l; }); // points back and down, so it lights the road and not the bodywork
 
   const jet = new THREE.PointLight(0x4f8dff, 0, 16, 1.6); scene.add(jet); // the nitro flame; always in the scene so switching it on never rebuilds a shader
@@ -94,7 +94,7 @@ export function createLighting(renderer, scene, world, poolSize = 8) {
       volume.uLPos.value[i].set(s.pos.x, s.pos.y, s.pos.z, s.lamp ? 1 : 0); volume.uLCol.value[i].set(s.color.r, s.color.g, s.color.b).multiplyScalar(I * (s.lamp ? .34 : .55)); volume.uLDir.value[i].set(0, -1, 0);
     });
     beams.forEach((l, i) => {
-      l.position.set(i ? .66 : -.66, .62, 2.1).applyMatrix4(m); l.target.position.set(i ? .9 : -.9, -.25, 26).applyMatrix4(m); l.target.updateMatrixWorld(); l.intensity = night ? 78 : 34;
+      l.position.set(i ? .66 : -.66, .62, 2.1).applyMatrix4(m); l.target.position.set(i ? .9 : -.9, -.25, 26).applyMatrix4(m); l.target.updateMatrixWorld(); l.intensity = night ? (rain ? 300 : 210) : 34;
       const k = poolSize + i; volume.uLPos.value[k].set(l.position.x, l.position.y, l.position.z, 2); volume.uLCol.value[k].set(1, .92, .8).multiplyScalar((night ? 40 : 24) * (api.inside ? .3 : 1)); volume.uLDir.value[k].copy(l.target.position).sub(l.position).normalize();
     });
     volume.uLPos.value[poolSize + 2].set(jet.position.x, jet.position.y, jet.position.z, 0); volume.uLCol.value[poolSize + 2].set(.30, .55, 1).multiplyScalar(boost * 11); volume.uLDir.value[poolSize + 2].set(0, -1, 0);

@@ -14,9 +14,36 @@ export function createUI(on) {
   $('race').onclick = () => on.race(); $('free').onclick = () => on.free(); $('resume').onclick = () => on.resume(); $('quit').onclick = () => on.quit(); $('optNight').onclick = () => on.key('KeyN'); $('optRain').onclick = () => on.key('KeyV');
   if (matchMedia('(pointer: coarse)').matches) { document.body.classList.add('touch'); for (const b of document.querySelectorAll('#touch button')) { const k = b.dataset.k, set = (v) => (e) => { e.preventDefault(); ui.touch[k] = v; }; b.onpointerdown = set(1); b.onpointerup = b.onpointercancel = b.onpointerleave = set(0); } }
 
+  // Gamepads. A DualSense reports the standard layout in current browsers; if one does not, only the controls that
+  // sit in the same place in every layout are used. Reading pads can be refused inside some frames.
+  const pads = () => { try { return [...(navigator.getGamepads?.() ?? [])].filter((g) => g?.connected); } catch { return []; } };
+  const was = new Map(), padMode = (on) => document.body.classList.toggle('pad', on); let stick = 0, buzzAt = 0;
+  addEventListener('gamepadconnected', (e) => { padMode(true); ui.toast(/054c|dualsense|dualshock|wireless controller/i.test(e.gamepad.id) ? 'PlayStation controller connected' : 'Controller connected'); });
+  addEventListener('gamepaddisconnected', () => { padMode(false); ui.toast('Controller disconnected'); on.padLost?.(); }); addEventListener('keydown', () => padMode(false));
+  const ACT = { 1: 'KeyR', 4: 'KeyC', 8: 'KeyH', 9: 'Escape', 11: 'KeyC', 12: 'KeyN', 13: 'KeyV', 17: 'KeyP' };
+  const move = (d) => { const all = [...$('menu').querySelectorAll('button')].filter((b) => b.offsetParent), i = all.indexOf(document.activeElement); all[mod(i < 0 ? 0 : i + d, all.length)]?.focus({ focusVisible: true }); };
+  ui.pad = () => {
+    for (const g of pads()) {
+      const old = was.get(g.index) ?? [], now = g.buttons.map((b) => b.pressed), hit = (k) => now[k] && !old[k], menu = !$('menu').hidden, std = g.mapping === 'standard', y = g.axes[1] ?? 0; was.set(g.index, now); if (now.some(Boolean)) padMode(true);
+      if (menu) {
+        const s = Math.abs(y) > .55 ? Math.sign(y) : 0; if (s && s !== stick) move(s); stick = s; if (std && (hit(12) || hit(14))) move(-1); if (std && (hit(13) || hit(15))) move(1);
+        if (hit(std ? 0 : 1)) { const b = document.activeElement; if (b?.tagName === 'BUTTON' && $('menu').contains(b)) b.click(); } else if (hit(9)) { if ($('menu').classList.contains('paused')) on.key('Escape'); else $('race').click(); } else if (std && hit(1) && $('menu').classList.contains('paused')) on.key('Escape');
+      } else if (!$('photo').hidden && std && hit(1)) on.key('KeyP'); else for (const [k, c] of Object.entries(ACT)) if (hit(+k) && (std || +k === 4 || +k === 9)) { on.key(c); break; }
+    }
+  };
+  // Rumble: big and small motor, 0..1. Called every frame; sent at most every 70 ms unless it is a knock.
+  ui.rumble = (big, small, knock = false) => {
+    const t = performance.now(); if (!knock && t < buzzAt) return; if (big < .02 && small < .02) return; buzzAt = t + (knock ? 220 : 70);
+    for (const g of pads()) { try { g.vibrationActuator?.playEffect?.('dual-rumble', { startDelay: 0, duration: knock ? 240 : 110, strongMagnitude: clamp(big), weakMagnitude: clamp(small) })?.catch?.(() => {}); } catch { /* no motors */ } }
+  };
+
   ui.input = () => {
     const h = (...c) => (c.some((k) => ui.keys.has(k)) ? 1 : 0), t = ui.touch, i = { steer: h('KeyA', 'ArrowLeft') - h('KeyD', 'ArrowRight') + (t.left | 0) - (t.right | 0), throttle: h('KeyW', 'ArrowUp') || (t.gas | 0), brake: h('KeyS', 'ArrowDown') || (t.brake | 0), handbrake: !!h('Space'), nitro: !!(h('ShiftLeft', 'ShiftRight', 'KeyE') || t.nitro), back: !!h('KeyQ') };
-    for (const g of navigator.getGamepads?.() ?? []) { if (!g || g.mapping !== 'standard') continue; const x = g.axes[0]; if (Math.abs(x) > .09) i.steer = -Math.sign(x) * ((Math.abs(x) - .09) / .91) ** 1.5; i.throttle = Math.max(i.throttle, g.buttons[7].value); i.brake = Math.max(i.brake, g.buttons[6].value); i.handbrake ||= g.buttons[0].pressed; i.nitro ||= g.buttons[2].pressed || g.buttons[5].pressed; i.back ||= g.buttons[3].pressed; i.lookX = g.axes[2]; i.lookY = g.axes[3]; }
+    for (const g of pads()) {
+      const b = (k) => g.buttons[k]?.pressed, v = (k) => g.buttons[k]?.value ?? 0, x = g.axes[0] ?? 0, std = g.mapping === 'standard';
+      if (Math.abs(x) > .08) i.steer = -Math.sign(x) * ((Math.abs(x) - .08) / .92) ** 1.45; i.throttle = Math.max(i.throttle, v(7)); i.brake = Math.max(i.brake, v(6)); i.nitro ||= b(5);
+      if (std) { i.handbrake ||= b(0); i.nitro ||= b(2); i.back ||= b(3) || b(10); i.lookX = g.axes[2]; i.lookY = g.axes[3]; } else i.handbrake ||= b(1);
+    }
     return i;
   };
 

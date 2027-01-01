@@ -30,7 +30,7 @@ Then open <http://localhost:8765>. `studio.html?view=front` shows the car alone 
 | F | Cost of each pass in ms |
 | M / Esc | Mute / pause |
 
-Gamepads work, and touch screens get on-screen buttons.
+PS5 and other standard controllers work (the menu lists the buttons), and touch screens get on-screen buttons.
 
 ## Files
 
