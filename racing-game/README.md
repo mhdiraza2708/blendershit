@@ -46,7 +46,7 @@ PS5 and other standard controllers work (the menu lists the buttons), and touch 
 | `js/light.js` | Sunset, night, day and rain; soft shadows; the nearest signs and lamps as real lights |
 | `js/post.js` | Every pass from the shadow map to the grade, and their timing |
 | `js/drive.js` | Car physics, rivals, collisions, cameras and mouse look |
-| `js/music.js` | The soundtrack, played note by note in code |
+| `js/music.js` | The soundtrack in code: menu theme, two driving tracks, victory theme |
 | `js/main.js` | Start-up, race rules, frame loop |
 
 ## Cost of each pass

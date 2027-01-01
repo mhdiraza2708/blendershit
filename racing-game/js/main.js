@@ -42,15 +42,15 @@ const photo = { yaw: 2.5, pitch: .13, dist: 6.4 }; let state = 'menu', before = 
 const f = {}, carPos = new THREE.Vector3(), target = new THREE.Vector3(); let timeScale = 1, perf = false, perfT = 0, fps = 60;
 
 function grid() { rivals.forEach((r, i) => { r.root.visible = true; r.place(START - 5 - (i >> 1) * 11 + (i % 2 ? -5 : 0) + 18, i % 2 ? -2.5 : 2.5); }); player.place(START - 11 - 12, 2.5); player.dist = START - 23; player.nitro = .6; chase.snap(player); skids.clear(); parts.clear(); }
-function startRace() { grid(); Object.assign(race, { on: true, lap: 1, time: 0, lapStart: 0, best: 0, pos: 5, wait: 3.6, done: false }); setState('drive'); audio.start(); }
-function startFree() { race.on = false; race.wait = 0; rivals.forEach((r) => { r.root.visible = false; }); player.place(START + 20, 2.5); player.nitro = 1; chase.snap(player); skids.clear(); parts.clear(); setState('drive'); audio.start(); }
+function startRace() { grid(); Object.assign(race, { on: true, lap: 1, time: 0, lapStart: 0, best: 0, pos: 5, wait: 3.6, done: false }); setState('drive'); audio.scene = 'drive'; audio.start(); }
+function startFree() { race.on = false; race.wait = 0; rivals.forEach((r) => { r.root.visible = false; }); player.place(START + 20, 2.5); player.nitro = 1; chase.snap(player); skids.clear(); parts.clear(); setState('drive'); audio.scene = 'drive'; audio.start(); }
 function setState(s, text) { state = s; ui.state(s, text); post.cut(); ui.count(''); if (s === 'menu') { photo.yaw = 2.45; photo.pitch = .12; photo.dist = 6.3; } }
 function applyMode(o) { light.setMode(o); rain.visible = light.rain; rain.material.uniforms.uAmb.value.copy(scene.fog.color).multiplyScalar(light.night ? 2.2 : .8); ui.mode(light.time, light.rain); post.warm(carPos, [car.root]); post.cut(); }
 
 const INTRO = `Two laps of a ${(LENGTH / 1000).toFixed(1)} km coast road against four rivals.`; let wasLocked = false;
 const ui = createUI({
   padLost: () => { if (state === 'drive') setState('pause'); },
-  race: startRace, free: startFree, resume: () => setState('drive'), quit: () => { race.on = race.done = false; setState('menu', INTRO); },
+  race: startRace, free: startFree, resume: () => setState('drive'), quit: () => { race.on = race.done = false; audio.scene = 'menu'; setState('menu', INTRO); },
   key(c) {
     const flip = (k, label) => { post.flags[k] = !post.flags[k]; ui.syncPanel(); ui.toast(`${label} ${post.flags[k] ? 'on' : 'off'}`); };
     if (c === 'KeyN') { applyMode({ time: { sunset: 'night', night: 'day', day: 'sunset' }[light.time] }); if (state !== 'menu') ui.toast({ day: 'Day', sunset: 'Sunset', night: 'Night' }[light.time]); }
@@ -87,7 +87,7 @@ function simulate(dt, input) {
   if (race.on) {
     const all = [player, ...rivals]; for (const r of rivals) r.step(dt, go, all, player.dist - r.dist, input.wet); collide(player, rivals);
     if (go && !race.done) { race.time += dt; race.pos = 1 + rivals.filter((r) => r.dist > player.dist).length; const lap = 1 + Math.floor((player.dist - START) / LENGTH);
-      if (lap > race.lap) { const L = race.time - race.lapStart; race.best = race.best ? Math.min(race.best, L) : L; race.lapStart = race.time; race.lap = lap; if (lap > race.laps) { race.done = true; const p = race.pos, place = ['1st', '2nd', '3rd', '4th', '5th'][p - 1]; ui.count(place); setTimeout(() => { if (race.done && state === 'drive') { race.on = false; race.done = false; setState('menu', `You finished ${place} in ${clock(race.time)}. Best lap ${clock(race.best)}.`); } }, 4500); } else ui.toast(`Lap ${clock(L)}`); } }
+      if (lap > race.lap) { const L = race.time - race.lapStart; race.best = race.best ? Math.min(race.best, L) : L; race.lapStart = race.time; race.lap = lap; if (lap > race.laps) { race.done = true; const p = race.pos, place = ['1st', '2nd', '3rd', '4th', '5th'][p - 1]; audio.scene = p === 1 ? 'win' : 'menu'; ui.count(place); setTimeout(() => { if (race.done && state === 'drive') { race.on = false; race.done = false; setState('menu', `You finished ${place} in ${clock(race.time)}. Best lap ${clock(race.best)}.`); } }, 4500); } else ui.toast(`Lap ${clock(L)}`); } }
   }
 }
 // Nitro is earned: drifting, sitting in a rival's tow and overtaking fill the bottle.
