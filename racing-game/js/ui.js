@@ -11,7 +11,7 @@ export function createUI(on) {
   const TYPING = (e) => e.target.matches?.('input, select') && !/^Key[TGBP]$/.test(e.code);
   addEventListener('keydown', (e) => { if (e.ctrlKey || e.metaKey || e.altKey || TYPING(e)) return; if (/^(Arrow|Space)/.test(e.code)) e.preventDefault(); if (e.code === 'Space' && $('menu').hidden && document.activeElement?.tagName === 'BUTTON') document.activeElement.blur(); if (!e.repeat) on.key?.(e.code); ui.keys.add(e.code); });
   addEventListener('keyup', (e) => ui.keys.delete(e.code)); addEventListener('blur', () => ui.keys.clear());
-  $('race').onclick = () => on.race(); $('free').onclick = () => on.free(); $('resume').onclick = () => on.resume(); $('quit').onclick = () => on.quit(); $('optNight').onclick = () => on.key('KeyN'); $('optRain').onclick = () => on.key('KeyV');
+  $('race').onclick = () => on.race(); $('free').onclick = () => on.free(); $('resume').onclick = () => on.resume(); $('quit').onclick = () => on.quit(); $('optNight').onclick = () => on.key('KeyN'); $('optRain').onclick = () => on.key('KeyV'); $('optMusic').onclick = () => on.key('KeyK');
   if (matchMedia('(pointer: coarse)').matches) { document.body.classList.add('touch'); for (const b of document.querySelectorAll('#touch button')) { const k = b.dataset.k, set = (v) => (e) => { e.preventDefault(); ui.touch[k] = v; }; b.onpointerdown = set(1); b.onpointerup = b.onpointercancel = b.onpointerleave = set(0); } }
 
   // Gamepads. A DualSense reports the standard layout in current browsers; if one does not, only the controls that
@@ -20,7 +20,7 @@ export function createUI(on) {
   const was = new Map(), padMode = (on) => document.body.classList.toggle('pad', on); let stick = 0, buzzAt = 0;
   addEventListener('gamepadconnected', (e) => { padMode(true); ui.toast(/054c|dualsense|dualshock|wireless controller/i.test(e.gamepad.id) ? 'PlayStation controller connected' : 'Controller connected'); });
   addEventListener('gamepaddisconnected', () => { padMode(false); ui.toast('Controller disconnected'); on.padLost?.(); }); addEventListener('keydown', () => padMode(false));
-  const ACT = { 1: 'KeyR', 4: 'KeyC', 8: 'KeyH', 9: 'Escape', 11: 'KeyC', 12: 'KeyN', 13: 'KeyV', 17: 'KeyP' };
+  const ACT = { 1: 'KeyR', 4: 'KeyC', 8: 'KeyH', 9: 'Escape', 11: 'KeyC', 12: 'KeyN', 13: 'KeyV', 14: 'KeyK', 17: 'KeyP' };
   const move = (d) => { const all = [...$('menu').querySelectorAll('button')].filter((b) => b.offsetParent), i = all.indexOf(document.activeElement); all[mod(i < 0 ? 0 : i + d, all.length)]?.focus({ focusVisible: true }); };
   ui.pad = () => {
     for (const g of pads()) {
@@ -73,6 +73,7 @@ export function createUI(on) {
   ui.count = (t) => { $('count').textContent = t; };
   ui.state = (s, text) => { const menu = s === 'menu' || s === 'pause'; $('menu').hidden = !menu; $('menu').classList.toggle('paused', s === 'pause'); $('title').textContent = s === 'pause' ? 'Paused' : 'Coast Run'; if (menu) document.exitPointerLock?.(); document.body.classList.toggle('driving', s === 'drive'); $('hud').hidden = s !== 'drive'; $('photo').hidden = s !== 'photo'; $('touch').hidden = s !== 'drive' || !document.body.classList.contains('touch'); if (text) $('menuText').textContent = text; if (menu) $(s === 'menu' ? 'race' : 'resume').focus({ preventScroll: true }); else document.activeElement?.blur(); };
   ui.mode = (n, r) => { $('optNight').textContent = { day: 'Day', sunset: 'Sunset', night: 'Night' }[n]; $('optRain').setAttribute('aria-pressed', r); };
+  ui.music = (v) => $('optMusic').setAttribute('aria-pressed', v);
   ui.loaded = () => $('load').classList.add('done'); ui.toggleHint = () => { $('photo').hidden = !$('photo').hidden; };
 
   // Picture settings.

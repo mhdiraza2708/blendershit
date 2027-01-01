@@ -28,6 +28,7 @@ Then open <http://localhost:8765>. `studio.html?view=front` shows the car alone 
 | T | Picture settings: a slider for each grade value, bloom, blur, shafts, resolution |
 | P | Photo mode (drag to orbit, scroll to zoom, H hides the hint) |
 | F | Cost of each pass in ms |
+| K | Music on and off |
 | M / Esc | Mute / pause |
 
 PS5 and other standard controllers work (the menu lists the buttons), and touch screens get on-screen buttons.
@@ -45,6 +46,7 @@ PS5 and other standard controllers work (the menu lists the buttons), and touch 
 | `js/light.js` | Sunset, night, day and rain; soft shadows; the nearest signs and lamps as real lights |
 | `js/post.js` | Every pass from the shadow map to the grade, and their timing |
 | `js/drive.js` | Car physics, rivals, collisions, cameras and mouse look |
+| `js/music.js` | The soundtrack, played note by note in code |
 | `js/main.js` | Start-up, race rules, frame loop |
 
 ## Cost of each pass

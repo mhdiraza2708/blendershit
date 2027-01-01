@@ -56,7 +56,7 @@ const ui = createUI({
     if (c === 'KeyN') { applyMode({ time: { sunset: 'night', night: 'day', day: 'sunset' }[light.time] }); if (state !== 'menu') ui.toast({ day: 'Day', sunset: 'Sunset', night: 'Night' }[light.time]); }
     else if (c === 'KeyV') { applyMode({ rain: !light.rain }); if (state !== 'menu') ui.toast(light.rain ? 'Rain' : 'Dry'); }
     else if (c === 'KeyG') flip('grade', 'Colour grade'); else if (c === 'KeyB') flip('blur', 'Motion blur'); else if (c === 'KeyT') ui.togglePanel();
-    else if (c === 'KeyM') ui.toast(audio.toggle() ? 'Sound off' : 'Sound on'); else if (c === 'KeyF') { perf = !perf; if (perf) post.startTiming(!post.hasTimer); else { post.stopTiming(); ui.perf(null); } }
+    else if (c === 'KeyK') { const v = audio.toggleMusic(); ui.music(v); if (state !== 'menu') ui.toast(v ? 'Music on' : 'Music off'); } else if (c === 'KeyM') ui.toast(audio.toggle() ? 'Sound off' : 'Sound on'); else if (c === 'KeyF') { perf = !perf; if (perf) post.startTiming(!post.hasTimer); else { post.stopTiming(); ui.perf(null); } }
     else if (c === 'KeyC' && state === 'drive') { chase.mode = (chase.mode + 1) % 4; chase.lx = chase.ly = 0; ui.toast(VIEWS[chase.mode]); post.cut(); } else if (c === 'KeyR' && state === 'drive') { const d = player.dist; player.place(player.s, clamp(player.d, -3, 3)); player.dist = d; chase.snap(player); post.cut(); }
     else if (c === 'KeyP' && (state === 'drive' || state === 'photo')) { if (state === 'photo') setState('drive'); else { photo.yaw = player.h + 2.6 - player.h; photo.pitch = .12; photo.dist = 6; setState('photo'); } }
     else if (c === 'KeyH' && state === 'photo') ui.toggleHint(); else if (c === 'Escape') { if (state === 'photo') setState('drive'); else if (state === 'drive') setState('pause'); else if (state === 'pause') setState('drive'); }
@@ -74,6 +74,8 @@ canvas.addEventListener('click', () => { if (state === 'drive' && !coarse && doc
 document.addEventListener('pointerlockchange', () => { const on = document.pointerLockElement === canvas; if (!on && wasLocked && state === 'drive') setState('pause'); wasLocked = on; });
 addEventListener('mousemove', (e) => { if (state === 'drive' && !coarse) chase.look(clamp(e.movementX, -160, 160), clamp(e.movementY, -160, 160), ui.sens); });
 canvas.addEventListener('pointermove', (e) => { if (state === 'photo' && e.buttons) { photo.yaw -= e.movementX * .005; photo.pitch = clamp(photo.pitch + e.movementY * .004, -.02, 1.3); } });
+for (const k of ['pointerdown', 'keydown']) addEventListener(k, () => audio.start()); // browsers only allow sound after a click or key
+ui.music(audio.music);
 canvas.addEventListener('wheel', (e) => { if (state === 'photo') { photo.dist = clamp(photo.dist * Math.exp(e.deltaY * .001), 3.4, 16); } }, { passive: true });
 
 // ---- One step of the game --------------------------------------------------------------
