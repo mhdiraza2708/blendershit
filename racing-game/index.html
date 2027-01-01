@@ -2,24 +2,42 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Street Racer</title>
-<style>
-  html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:system-ui,sans-serif;color:#fff}
-  canvas{display:block;width:100vw;height:100vh}
-  #hud{position:fixed;left:24px;bottom:20px;pointer-events:none;text-shadow:0 2px 6px #000}
-  #speed{font-size:64px;font-weight:800;line-height:1}
-  #speed small{font-size:18px;font-weight:600;opacity:.8;margin-left:6px}
-  #help{position:fixed;right:16px;top:12px;font-size:13px;opacity:.7;text-shadow:0 1px 4px #000}
-</style>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Coast Run</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="./style.css">
 <script type="importmap">
 { "imports": { "three": "./vendor/three/three.module.js", "three/addons/": "./vendor/three/addons/" } }
 </script>
 </head>
 <body>
 <canvas id="c"></canvas>
-<div id="hud"><div id="speed">0<small>km/h</small></div></div>
-<div id="help">WASD / arrows: drive &nbsp; Space: handbrake &nbsp; C: camera &nbsp; ?view=front|back|side to inspect the car</div>
+
+<div id="hud" hidden>
+  <div id="place"><b id="pos">1</b><span id="posOf">of 5</span></div>
+  <div id="laps"><span id="lap">Lap 1 of 2</span><span id="time">0:00.0</span><span id="best"></span></div>
+  <canvas id="map" width="240" height="240"></canvas>
+  <div id="dial"><div id="rev"><i id="revBar"></i></div><div id="read"><span id="gear">1</span><span id="speed">0</span><small>km/h</small></div></div>
+</div>
+<div id="count" aria-live="assertive"></div>
+<div id="toast" role="status"></div>
+
+<main id="menu">
+  <h1>Coast Run</h1>
+  <p id="menuText">Two laps of a 2.8 km coast road against four rivals.</p>
+  <div class="go"><button id="race">Start race</button><button id="free" class="quiet">Free drive</button></div>
+  <div class="opts"><button id="optNight" class="opt" aria-pressed="false">Night</button><button id="optRain" class="opt" aria-pressed="false">Rain</button></div>
+  <dl id="keys">
+    <dt>W A S D</dt><dd>Drive (arrow keys too)</dd><dt>Space</dt><dd>Handbrake</dd><dt>C</dt><dd>Camera</dd><dt>R</dt><dd>Back to the road</dd>
+    <dt>N / V</dt><dd>Night / rain</dd><dt>G / B</dt><dd>Colour grade / motion blur on and off</dd><dt>T</dt><dd>Picture settings</dd><dt>P</dt><dd>Photo mode</dd><dt>F</dt><dd>Cost of each pass</dd><dt>M / Esc</dt><dd>Mute / menu</dd>
+  </dl>
+</main>
+
+<aside id="panel" hidden aria-label="Picture settings"></aside>
+<pre id="perf" hidden></pre>
+<div id="photo" hidden>Drag to orbit, scroll to zoom. <b>H</b> hides this line, <b>P</b> goes back.</div>
+<div id="touch" hidden><button data-k="left" aria-label="Steer left">◀</button><button data-k="right" aria-label="Steer right">▶</button><button data-k="brake">Brake</button><button data-k="gas">Go</button></div>
+<div id="load"><span>Building the coast road…</span></div>
 <script type="module" src="./js/main.js"></script>
 </body>
 </html>

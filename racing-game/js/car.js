@@ -6,7 +6,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { clamp, curve, dataTexture, lerp, rng, shared, smooth, GLSL_NOISE } from './util.js';
+import { clamp, curve, dataTexture, lerp, patch, rng, shared, smooth, GLSL_NOISE } from './util.js';
 
 export const WHEEL_R = 0.345;
 const FRONT_Z = 1.34, REAR_Z = -1.31;
@@ -191,7 +191,7 @@ vec3 bumpBySd(vec3 pos, vec3 N, float h, float face){
 function cutMaterial(mat, mode) {
   const weathered = mode === 'body' || mode === 'canopy';
   mat.onBeforeCompile = (sh) => {
-    sh.uniforms.uWeather = shared.uWeather;
+    Object.assign(sh.uniforms, shared);
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nattribute float aSec; varying vec3 vCar; varying float vSec;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvCar = position; vSec = aSec;');
@@ -259,7 +259,7 @@ function textures() {
 
 export function carMaterials(color = 0xd01222, detail = true) {
   textures();
-  const std = (o) => new THREE.MeshStandardMaterial(o);
+  const std = (o) => patch(new THREE.MeshStandardMaterial(o));
   const paintOpts = {
     color, metalness: .5, roughness: .4, clearcoat: 1, clearcoatRoughness: .03,
     normalMap: flakeMap, normalScale: new THREE.Vector2(.28, .28),
@@ -267,12 +267,12 @@ export function carMaterials(color = 0xd01222, detail = true) {
   return {
     paint: cutMaterial(new THREE.MeshPhysicalMaterial(paintOpts), 'body'),
     canopy: cutMaterial(new THREE.MeshPhysicalMaterial(paintOpts), 'canopy'),
-    plainPaint: new THREE.MeshPhysicalMaterial(paintOpts),
+    plainPaint: patch(new THREE.MeshPhysicalMaterial(paintOpts)),
     inner: cutMaterial(std({ color: 0x050505, roughness: .9, side: THREE.DoubleSide }), 'inner'),
     glass: cutMaterial(new THREE.MeshPhysicalMaterial({ color: 0x07090b, metalness: 0, roughness: .04, clearcoat: 1, clearcoatRoughness: .02, transparent: detail, opacity: detail ? .93 : 1 }), 'glass'),
     headGlass: cutMaterial(new THREE.MeshPhysicalMaterial({ color: 0x8fa0a8, roughness: .03, transparent: true, opacity: .16, depthWrite: false }), 'headGlass'),
     trim: std({ color: 0x0b0b0c, roughness: .55, metalness: .1 }),
-    carbon: new THREE.MeshPhysicalMaterial({ color: 0x0d0e10, roughness: .42, metalness: .2, clearcoat: .6, clearcoatRoughness: .15 }),
+    carbon: patch(new THREE.MeshPhysicalMaterial({ color: 0x0d0e10, roughness: .42, metalness: .2, clearcoat: .6, clearcoatRoughness: .15 })),
     black: std({ color: 0x030303, roughness: 1, side: THREE.DoubleSide }),
     mesh: std({ color: 0x55585c, metalness: .8, roughness: .4, map: null, alphaMap: hexMap, alphaTest: .5, side: THREE.DoubleSide }),
     chrome: std({ color: 0xd5dadf, metalness: 1, roughness: .14 }),
@@ -394,7 +394,7 @@ function geometry(detail) {
       for (let i = 0; i <= N; i++) {
         const th = lerp(-.62, PI + .62, i / N), y = WHEEL_R + Math.sin(th) * R, z = wz + Math.cos(th) * R;
         const h = hit([2 * sx, y, z], [-sx, 0, 0]); if (h && Math.abs(h.p.x) > .6) lastX = Math.abs(h.p.x);
-        a.push(sx * (lastX + .002), y, z, sx * (lastX - .05), y, z); liner.push(sx * (lastX - .01), y, z, sx * .42, y, z); uv.push(0, 0, 0, 0);
+        a.push(sx * (lastX + .002), y, z, sx * (lastX - .05), y, z); liner.push(sx * (lastX - .01), y, z, sx * .67, y, z); uv.push(0, 0, 0, 0);
         if (i) { const k = i * 2; idx.push(k - 2, k - 1, k, k - 1, k + 1, k); }
       }
       for (const [key, arr] of [['trim2', a], ['black', liner]]) {
@@ -402,7 +402,7 @@ function geometry(detail) {
         g.setAttribute('position', new THREE.Float32BufferAttribute(arr, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
         g.setIndex(idx); g.computeVertexNormals(); P.add(key === 'trim2' ? 'black' : key, g);
       }
-      P.add('black', new THREE.CircleGeometry(R, 32), mat4(sx * .42, WHEEL_R, wz, 0, PI / 2 * sx));
+      P.add('black', new THREE.CircleGeometry(R, 32), mat4(sx * .67, WHEEL_R, wz, 0, PI / 2 * sx));
     }
   });
   P.add('black', rbox(1.5, .02, 4.0, .01), mat4(0, .15, 0));

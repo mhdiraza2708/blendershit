@@ -1,0 +1,22 @@
+// Engine, wind, tyres and rain, all synthesised. Starts on the first key press.
+import { clamp, lerp } from './util.js';
+
+export function createAudio() {
+  let ctx = null, n = null; const a = { muted: false };
+  a.start = () => {
+    if (ctx) { ctx.resume(); return; } const AC = globalThis.AudioContext; if (!AC) return; ctx = new AC();
+    const out = ctx.createGain(), comp = ctx.createDynamicsCompressor(); out.gain.value = 0; out.connect(comp).connect(ctx.destination); out.gain.linearRampToValueAtTime(.5, ctx.currentTime + .6);
+    const len = ctx.sampleRate * 2, buf = ctx.createBuffer(1, len, ctx.sampleRate), d = buf.getChannelData(0); for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    const noise = (type, f, q) => { const s = ctx.createBufferSource(), b = ctx.createBiquadFilter(), g = ctx.createGain(); s.buffer = buf; s.loop = true; b.type = type; b.frequency.value = f; b.Q.value = q; g.gain.value = 0; s.connect(b).connect(g).connect(out); s.start(Math.random()); s.loopStart = 0; return { b, g }; };
+    const lp = ctx.createBiquadFilter(), eg = ctx.createGain(), shape = ctx.createWaveShaper(), curve = new Float32Array(512); for (let i = 0; i < 512; i++) curve[i] = Math.tanh((i / 256 - 1) * 2.4); shape.curve = curve; lp.type = 'lowpass'; lp.Q.value = 1.2; eg.gain.value = 0; lp.connect(shape).connect(eg).connect(out);
+    const osc = [[.5, 'sawtooth', .5], [1, 'sawtooth', .34], [1.503, 'square', .10], [2.01, 'sawtooth', .12]].map(([m, t, g]) => { const o = ctx.createOscillator(), v = ctx.createGain(); o.type = t; v.gain.value = g; o.connect(v).connect(lp); o.start(); return { o, m }; });
+    n = { out, osc, lp, eg, wind: noise('bandpass', 500, .5), skid: noise('bandpass', 1150, 2.6), road: noise('lowpass', 180, .6), rain: noise('highpass', 2600, .3) };
+  };
+  a.update = (p, o) => {
+    if (!n) return; const t = ctx.currentTime, set = (x, v, k = .05) => x.setTargetAtTime(v, t, k), sp = Math.abs(p.u), on = o.active && !a.muted ? 1 : 0, f = lerp(46, 238, clamp(p.rpm));
+    for (const { o: os, m } of n.osc) set(os.frequency, f * m, .03); set(n.lp.frequency, 260 + p.rpm * 1700 * (.45 + .55 * p.throttle)); set(n.eg.gain, on * (.07 + .17 * p.throttle + .05 * p.rpm) * (p.shift > 0 ? .45 : 1));
+    set(n.wind.g.gain, on * (sp / 78) ** 2 * .34); set(n.wind.b.frequency, 350 + sp * 12); set(n.road.g.gain, on * clamp(sp / 40) * .32); set(n.skid.g.gain, on * p.slip * (o.wet ? .05 : .15)); set(n.rain.g.gain, !a.muted && o.wet ? .045 : 0);
+  };
+  a.toggle = () => { a.muted = !a.muted; return a.muted; };
+  return a;
+}

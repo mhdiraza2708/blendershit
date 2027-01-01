@@ -76,3 +76,44 @@ float vfbm(vec2 p){ float s = 0., a = .5; for (int i = 0; i < 4; i++){ s += a*vn
 export const shared = {
   uTime: { value: 0 }, uNight: { value: 0 }, uWet: { value: 0 }, uRain: { value: 0 }, uWeather: { value: 1 },
 };
+Object.assign(shared, {
+  uSunDir: { value: new THREE.Vector3(0, 1, 0) }, uSunCol: { value: new THREE.Color() }, uFogSun: { value: new THREE.Color() },
+  uLit: { value: 0 }, uNoise: { value: null },
+});
+
+// Tileable noise texture: r = broad fbm, g = fine grain, b = aggregate stones, a = medium fbm.
+function tileNoise(x, y, p, seed) {
+  const ix = Math.floor(x), iy = Math.floor(y), fx = x - ix, fy = y - iy, h = (a, b) => hash2(mod(a, p) + seed * 131, mod(b, p) + seed * 37);
+  const u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy);
+  return lerp(lerp(h(ix, iy), h(ix + 1, iy), u), lerp(h(ix, iy + 1), h(ix + 1, iy + 1), u), v);
+}
+{
+  const N = 512, S = 72, r = rng(3), pts = [];
+  for (let i = 0; i < S * S; i++) pts.push([r(), r(), r()]);
+  const f = (x, y, p0, oct, seed) => { let s = 0, a = .5, t = 0; for (let i = 0, p = p0; i < oct; i++, p *= 2) { s += a * tileNoise(x / N * p, y / N * p, p, seed + i); t += a; a *= .55; } return s / t; };
+  shared.uNoise.value = dataTexture(N, (x, y) => {
+    const u = x / N * S, v = y / N * S, iu = Math.floor(u), iv = Math.floor(v); let d = 9, tone = 0;
+    for (let j = -1; j < 2; j++) for (let i = -1; i < 2; i++) {
+      const q = pts[mod(iv + j, S) * S + mod(iu + i, S)], e = Math.hypot(iu + i + q[0] - u, iv + j + q[1] - v);
+      if (e < d) { d = e; tone = q[2]; }
+    }
+    return [clamp(f(x, y, 4, 6, 1) * 1.7 - .35), f(x, y, 128, 2, 20), clamp((1 - d * 1.25) * (.45 + .55 * tone)), clamp(f(x, y, 16, 4, 40) * 1.6 - .3)];
+  });
+}
+
+// Directional haze: every fogged material gets a warm tint towards the sun.
+THREE.ShaderChunk.fog_pars_vertex = '#ifdef USE_FOG\nvarying vec3 vFogDir;\n#endif';
+THREE.ShaderChunk.fog_vertex = '#ifdef USE_FOG\nvFogDir = transpose(mat3(viewMatrix)) * mvPosition.xyz;\n#endif';
+THREE.ShaderChunk.fog_pars_fragment = '#ifdef USE_FOG\nuniform vec3 fogColor; uniform float fogDensity; uniform vec3 uFogSun; uniform vec3 uSunDir; varying vec3 vFogDir;\n#endif';
+THREE.ShaderChunk.fog_fragment = `#ifdef USE_FOG
+  float fogD = length(vFogDir); vec3 fogN = vFogDir / max(fogD, 1e-3);
+  float fogF = 1. - exp(-fogD * fogDensity);
+  gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor + uFogSun * pow(max(dot(fogN, uSunDir), 0.), 5.), fogF);
+#endif`;
+
+// Attach shared uniforms and an optional shader edit to a material.
+export function patch(mat, key = 'plain', fn = null) {
+  mat.onBeforeCompile = (sh) => { Object.assign(sh.uniforms, shared); fn?.(sh); };
+  mat.customProgramCacheKey = () => key;
+  return mat;
+}
