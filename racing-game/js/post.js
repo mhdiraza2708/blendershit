@@ -99,20 +99,20 @@ export function createPipeline(renderer, scene, camera, world, light, opts = {})
   const velScene = new THREE.Scene(), movers = []; velScene.matrixWorldAutoUpdate = false;
   const bare = (g) => { const o = new THREE.BufferGeometry(), s = g.index ? g.toNonIndexed() : g; o.setAttribute('position', s.attributes.position); return o; }, cache = new Map();
   const merged = (group, key) => { if (cache.has(key)) return cache.get(key); const inv = new THREE.Matrix4().copy(group.matrixWorld).invert(), l = []; group.traverse((o) => { if (o.isMesh && !o.userData.noVel) l.push(bare(o.geometry).applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld))); }); const g = mergeGeometries(l.map((x) => x)); cache.set(key, g); return g; };
-  function addCar(car, { player = false } = {}) {
-    car.root.updateMatrixWorld(true); const kind = player ? 'p' : 'a';
+  function addCar(car, { player = false } = {}) { // called once for every model the car object can wear
+    car.root.updateMatrixWorld(true); const { shell, wheels, spec } = car, kind = spec.id + (player ? 'p' : 'a');
     const put = (group, wheel, key) => {
       const mat = new THREE.ShaderMaterial({ side: THREE.DoubleSide, depthTest: false, depthWrite: false, uniforms: { uVP: V.cur, uPrevVP: player ? V.cur : V.prev, uM: { value: new THREE.Matrix4() }, uPM: { value: new THREE.Matrix4() }, uMask: { value: player ? 1 : 0 }, tDepth: common.tDepth, uRes: V.res, uNF: common.uNF },
         vertexShader: 'uniform mat4 uVP, uPrevVP, uM, uPM; varying vec4 a, b; void main(){ a = uVP * uM * vec4(position, 1.); b = uPrevVP * uPM * vec4(position, 1.); gl_Position = a; }',
         fragmentShader: 'uniform sampler2D tDepth; uniform vec2 uRes, uNF; uniform float uMask; varying vec4 a, b; float lz(float d){ return uNF.x * uNF.y / (uNF.y - d * (uNF.y - uNF.x)); } void main(){ float z = lz(texture2D(tDepth, gl_FragCoord.xy / uRes).x); if (lz(gl_FragCoord.z) > z + .03 + z * .004) discard; gl_FragColor = vec4((a.xy / a.w - b.xy / b.w) * .5, uMask, 1.); }' });
-      const mesh = new THREE.Mesh(merged(group, kind + key), mat); mesh.frustumCulled = false; mesh.matrixAutoUpdate = false; velScene.add(mesh); movers.push({ group, wheel, player, mat, car, mesh, last: null, lastSpin: 0 });
+      const mesh = new THREE.Mesh(merged(group, kind + key), mat); mesh.frustumCulled = false; mesh.matrixAutoUpdate = false; velScene.add(mesh); movers.push({ group, wheel, player, mat, car, shell, mesh, last: null, lastSpin: 0 });
     };
-    put(car.chassis, null, 'body'); car.wheels.forEach((w, i) => put(w.spin, w, 'w' + i));
+    put(shell, null, 'body'); wheels.forEach((w, i) => put(w.spin, w, 'w' + i));
   }
   const V = { cur: { value: new THREE.Matrix4() }, prev: { value: new THREE.Matrix4() }, res: { value: new THREE.Vector2() } }, tmpM = new THREE.Matrix4();
   function syncMovers(scale) {
     for (const m of movers) {
-      const w = m.group.matrixWorld, u = m.mat.uniforms; u.uM.value.copy(w); m.mesh.visible = m.car.root.visible;
+      const w = m.group.matrixWorld, u = m.mat.uniforms; u.uM.value.copy(w); m.mesh.visible = m.car.root.visible && m.shell.visible; if (!m.mesh.visible) { m.last = null; continue; }
       if (m.wheel) { // a wheel blurs by its own rotation; capped so spokes smear instead of strobing
         const a = m.wheel.spin.rotation.x, da = clamp(a - m.lastSpin, -.42 / Math.max(scale, .2), .42 / Math.max(scale, .2)); m.lastSpin = a;
         if (m.player) u.uPM.value.copy(w).multiply(tmpM.makeRotationX(-da)); else u.uPM.value.copy(m.last ?? w);

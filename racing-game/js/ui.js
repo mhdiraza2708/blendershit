@@ -11,13 +11,22 @@ export function createUI(on) {
   const TYPING = (e) => e.target.matches?.('input, select') && !/^Key[TGBP]$/.test(e.code);
   addEventListener('keydown', (e) => { if (e.ctrlKey || e.metaKey || e.altKey || TYPING(e)) return; if (/^(Arrow|Space)/.test(e.code)) e.preventDefault(); if (e.code === 'Space' && $('menu').hidden && document.activeElement?.tagName === 'BUTTON') document.activeElement.blur(); if (!e.repeat) on.key?.(e.code); ui.keys.add(e.code); });
   addEventListener('keyup', (e) => ui.keys.delete(e.code)); addEventListener('blur', () => ui.keys.clear());
-  $('race').onclick = () => on.race(); $('free').onclick = () => on.free(); $('resume').onclick = () => on.resume(); $('quit').onclick = () => on.quit(); $('optNight').onclick = () => on.key('KeyN'); $('optRain').onclick = () => on.key('KeyV'); $('optMusic').onclick = () => on.key('KeyK');
+  $('race').onclick = () => on.race(); $('free').onclick = () => on.free(); $('resume').onclick = () => on.resume(); $('quit').onclick = () => on.quit(); $('optNight').onclick = () => on.key('KeyN'); $('optRain').onclick = () => on.key('KeyV'); $('optMusic').onclick = () => on.key('KeyK'); $('carPrev').onclick = () => on.car(-1); $('carNext').onclick = () => on.car(1);
   if (matchMedia('(pointer: coarse)').matches) { document.body.classList.add('touch'); for (const b of document.querySelectorAll('#touch button')) { const k = b.dataset.k, set = (v) => (e) => { e.preventDefault(); ui.touch[k] = v; }; b.onpointerdown = set(1); b.onpointerup = b.onpointercancel = b.onpointerleave = set(0); } }
+
+  // The garage: name, a line about the car, how it compares with the others, and its paints.
+  const STATS = [['Top speed', (m) => m.tune.top], ['Power', (m) => m.tune.power], ['Grip', (m) => m.tune.grip], ['Wet grip', (m) => m.tune.grip * m.tune.wet]];
+  ui.garage = (m, all, paint) => {
+    $('carName').textContent = m.name; $('carText').textContent = m.blurb; $('carNo').textContent = `${all.indexOf(m) + 1} of ${all.length}`;
+    $('carStats').replaceChildren(...STATS.flatMap(([label, of]) => { const v = all.map(of), lo = Math.min(...v), hi = Math.max(...v), dt = document.createElement('dt'), dd = document.createElement('dd'), bar = document.createElement('i'); dt.textContent = label; bar.style.width = `${40 + 60 * (of(m) - lo) / (hi - lo)}%`; dd.append(bar); return [dt, dd]; }));
+    const row = $('carPaints'), held = [...row.children].indexOf(document.activeElement); row.replaceChildren(...m.paints.map((c, i) => { const b = document.createElement('button'); b.style.background = `#${c.toString(16).padStart(6, '0')}`; b.setAttribute('aria-label', `Paint ${i + 1} of ${m.paints.length}`); b.setAttribute('aria-pressed', i === paint); b.onclick = () => on.paint(i); return b; })); if (held >= 0) row.children[Math.min(held, row.children.length - 1)].focus();
+  };
+  ui.building = (v) => $('garage').classList.toggle('building', v);
 
   // Gamepads. A DualSense reports the standard layout in current browsers; if one does not, only the controls that
   // sit in the same place in every layout are used. Reading pads can be refused inside some frames.
   const pads = () => { try { return [...(navigator.getGamepads?.() ?? [])].filter((g) => g?.connected); } catch { return []; } };
-  const was = new Map(), padMode = (on) => document.body.classList.toggle('pad', on); let stick = 0, buzzAt = 0;
+  let side = 0; const was = new Map(), padMode = (on) => document.body.classList.toggle('pad', on); let stick = 0, buzzAt = 0;
   addEventListener('gamepadconnected', (e) => { padMode(true); ui.toast(/054c|dualsense|dualshock|wireless controller/i.test(e.gamepad.id) ? 'PlayStation controller connected' : 'Controller connected'); });
   addEventListener('gamepaddisconnected', () => { padMode(false); ui.toast('Controller disconnected'); on.padLost?.(); }); addEventListener('keydown', () => padMode(false));
   const ACT = { 1: 'KeyR', 4: 'KeyC', 8: 'KeyH', 9: 'Escape', 11: 'KeyC', 12: 'KeyN', 13: 'KeyV', 14: 'KeyK', 17: 'KeyP' };
@@ -26,7 +35,8 @@ export function createUI(on) {
     for (const g of pads()) {
       const old = was.get(g.index) ?? [], now = g.buttons.map((b) => b.pressed), hit = (k) => now[k] && !old[k], menu = !$('menu').hidden, std = g.mapping === 'standard', y = g.axes[1] ?? 0; was.set(g.index, now); if (now.some(Boolean)) padMode(true);
       if (menu) {
-        const s = Math.abs(y) > .55 ? Math.sign(y) : 0; if (s && s !== stick) move(s); stick = s; if (std && (hit(12) || hit(14))) move(-1); if (std && (hit(13) || hit(15))) move(1);
+        const s = Math.abs(y) > .55 ? Math.sign(y) : 0; if (s && s !== stick) move(s); stick = s; if (std && hit(12)) move(-1); if (std && hit(13)) move(1);
+        const x = g.axes[0] ?? 0, q = Math.abs(x) > .6 ? Math.sign(x) : 0, lr = std && hit(14) ? -1 : std && hit(15) ? 1 : q !== side ? q : 0; side = q; if (lr) { if ($('menu').classList.contains('paused')) move(lr); else on.car(lr); } if (!$('menu').classList.contains('paused') && hit(4)) on.key('KeyC');
         if (hit(std ? 0 : 1)) { const b = document.activeElement; if (b?.tagName === 'BUTTON' && $('menu').contains(b)) b.click(); } else if (hit(9)) { if ($('menu').classList.contains('paused')) on.key('Escape'); else $('race').click(); } else if (std && hit(1) && $('menu').classList.contains('paused')) on.key('Escape');
       } else if (!$('photo').hidden && std && hit(1)) on.key('KeyP'); else for (const [k, c] of Object.entries(ACT)) if (hit(+k) && (std || +k === 4 || +k === 9)) { on.key(c); break; }
     }

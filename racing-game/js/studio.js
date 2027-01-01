@@ -16,10 +16,10 @@ const key = new THREE.DirectionalLight(0xffffff, 1.6); key.position.set(4, 6, 3)
 key.shadow.mapSize.set(2048, 2048); Object.assign(key.shadow.camera, { left: -4, right: 4, top: 4, bottom: -4 }); key.shadow.normalBias = .02; scene.add(key);
 const floor = new THREE.Mesh(new THREE.CircleGeometry(14, 64), new THREE.MeshStandardMaterial({ color: 0x4a4e54, roughness: .7 }));
 floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
-const car = createCar({ detail: q.get('lod') !== '1' });
+const car = createCar({ model: q.get('car') ?? 'gt', detail: q.get('lod') !== '1' });
 scene.add(car.root);
 
-const views = { front: [0, .8, 4.9, .6], back: [0, .8, -4.9, .65], side: [5.2, .8, 0, .58], front34: [2.7, 1.35, 3.9, .5], rear34: [-2.6, 1.45, -3.9, .55], tail: [-1.55, .95, -3.35, .72], top: [0, 8, .01, 0], wheel: [2.3, .5, 1.9, 0], nose: [1.5, 1.25, 3.3, 0], rear: [-.25, .75, -3.6, 0] };
+const views = { low: [3.0, .7, 3.6, .5], lowback: [-3.4, .9, -3.9, .55], over: [-2.2, 3.2, 3.6, .5],  front: [0, .8, 4.9, .6], back: [0, .8, -4.9, .65], side: [5.2, .8, 0, .58], front34: [2.7, 1.35, 3.9, .5], rear34: [-2.6, 1.45, -3.9, .55], tail: [-1.55, .95, -3.35, .72], top: [0, 8, .01, 0], wheel: [2.3, .5, 1.9, 0], nose: [1.5, 1.25, 3.3, 0], rear: [-.25, .75, -3.6, 0] };
 const v = views[q.get('view')] ?? views.rear34;
 const cam = new THREE.PerspectiveCamera(38, 1, .05, 100), target = new THREE.Vector3(0, v[3], 0);
 if (q.get('view') === 'tail') target.set(-.62, .70, -2.15);

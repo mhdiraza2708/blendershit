@@ -1,6 +1,6 @@
 # Coast Run
 
-A Three.js racing game on a 4.4 km coast road: two laps against four rivals, or a free drive. Everything (car, road, scenery, textures, sound) is made in code; there are no model or image files.
+A Three.js racing game on a 4.4 km coast road: pick one of four cars, then two laps against four rivals, or a free drive. Everything (car, road, scenery, textures, sound) is made in code; there are no model or image files.
 
 ## Run it
 
@@ -10,12 +10,13 @@ No build step. Serve this folder and open it in a browser:
 cd racing-game && python3 -m http.server 8765
 ```
 
-Then open <http://localhost:8765>. `studio.html?view=front` shows the car alone (`front`, `back`, `side`, `tail`, `front34`, `rear34`).
+Then open <http://localhost:8765>. `studio.html?view=front` shows the car alone (`front`, `back`, `side`, `tail`, `front34`, `rear34`); add `&car=umbra`, `bruiser` or `switchback` for the others.
 
 ## Controls
 
 | Key | Does |
 | --- | --- |
+| ← → / C in the menu | Choose a car / change its paint |
 | W A S D or arrows | Drive |
 | Space | Handbrake |
 | C | Camera: chase, close, cockpit, bonnet |
@@ -37,7 +38,9 @@ PS5 and other standard controllers work (the menu lists the buttons), and touch 
 
 | File | Holds |
 | --- | --- |
-| `js/car.js` | The car: one curved shell, cut panel gaps, vents, lamps, wheels, paint |
+| `js/car.js` | The Coast GT, and the car object that can change model and paint |
+| `js/cars.js` | Umbra, Bruiser and Switchback: shapes, openings, parts and handling, as data |
+| `js/carkit.js` | Shared car building: curved shells, cut panel gaps and vents, baked relief, materials, wheels |
 | `js/track.js` | The road's path, its surface and the wet reflections |
 | `js/world.js` | Terrain, sea, cliffs, trees, houses, the town, signs and lamps |
 | `js/scenery.js` | Festival stands, pier, viaduct, sea gallery, lighthouse, boats, boards, palms |

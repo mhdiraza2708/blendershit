@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Coast Run</title>
-<meta name="claude:search" content="Coast Run, a 3D driving and racing game in the browser, in the style of open-road arcade racers such as Forza Horizon. Race a red supercar for two laps of a coast road against four rivals, with nitro boost and a cockpit view you turn with the mouse, or drive freely by day, at sunset or at night, dry or in rain. Keyboard, gamepad and touch controls, a photo mode and picture settings.">
+<meta name="claude:search" content="Coast Run, a 3D driving and racing game in the browser, in the style of open-road arcade racers such as Forza Horizon. Pick a supercar, hypercar, muscle car or rally car and its paint, then race two laps of a coast road against four rivals, with nitro boost and a cockpit view you turn with the mouse, or drive freely by day, at sunset or at night, dry or in rain. Keyboard, gamepad and touch controls, a photo mode and picture settings.">
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="./style.css">
 <script type="importmap">
@@ -35,11 +35,19 @@
     <button id="quit" class="sign yellow"><b>Main menu</b></button>
   </nav>
   <div class="opts"><button id="optNight" class="opt" aria-label="Time of day">Sunset</button><button id="optRain" class="opt" aria-pressed="false">Rain</button><button id="optMusic" class="opt" aria-pressed="true">Music</button></div>
+  <section id="garage" aria-label="Your car">
+    <div class="pick"><button id="carPrev" aria-label="Previous car">‹</button><div aria-live="polite"><h2 id="carName"></h2><span id="carNo"></span></div><button id="carNext" aria-label="Next car">›</button></div>
+    <p id="carText"></p>
+    <dl id="carStats"></dl>
+    <div id="carPaints" role="group" aria-label="Paint"></div>
+  </section>
   <dl id="padkeys" class="keys">
+    <dt class="only">D-pad left / right</dt><dd class="only">Choose a car (L1 changes its paint)</dd>
     <dt>R2 / L2</dt><dd>Accelerate / brake and reverse</dd><dt>Left stick</dt><dd>Steer</dd><dt>Square or R1</dt><dd>Nitro: drift, overtake or tuck in behind a rival to fill it</dd><dt>Cross</dt><dd>Handbrake</dd><dt>Right stick</dt><dd>Look around</dd><dt>L1</dt><dd>Camera: chase, close, cockpit, bonnet</dd>
     <dt>Triangle</dt><dd>Look back</dd><dt>Circle</dt><dd>Back to the road</dd><dt>D-pad up / down</dt><dd>Time of day / rain</dd><dt>D-pad left</dt><dd>Music on and off</dd><dt>Touchpad</dt><dd>Photo mode</dd><dt>Options</dt><dd>Pause</dd>
   </dl>
   <dl id="keys" class="keys">
+    <dt class="only">← → / C</dt><dd class="only">Choose a car / change its paint</dd>
     <dt>W A S D</dt><dd>Drive (arrow keys too)</dd><dt>Shift or E</dt><dd>Nitro: drift, overtake or tuck in behind a rival to fill it</dd><dt>Space</dt><dd>Handbrake</dd><dt>Mouse</dt><dd>Look around (click to lock the pointer)</dd><dt>C / Q</dt><dd>Camera: chase, close, cockpit, bonnet / look back</dd>
     <dt>R</dt><dd>Back to the road</dd><dt>N / V</dt><dd>Time of day / rain</dd><dt>T / P</dt><dd>Picture settings / photo mode</dd><dt>G / B / F</dt><dd>Grade, motion blur, pass costs</dd><dt>K / M</dt><dd>Music on and off / mute everything</dd><dt>Esc</dt><dd>Pause</dd>
   </dl>

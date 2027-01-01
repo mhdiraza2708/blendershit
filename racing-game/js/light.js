@@ -77,8 +77,8 @@ export function createLighting(renderer, scene, world, poolSize = 8) {
   }
 
   const api = { inside: false };
-  function update(carRoot, f, braking, boost = 0) {
-    jet.position.set(0, .62, -2.9).applyMatrix4(carRoot.matrixWorld); jet.intensity = boost * (night ? 20 : 30);
+  function update({ root: carRoot, spec }, f, braking, boost = 0) {
+    jet.position.set(0, spec.pipe[1] + .2, spec.pipe[2] - .6).applyMatrix4(carRoot.matrixWorld); jet.intensity = boost * (night ? 20 : 30);
     dir.copy(shared.uSunDir.value); right.set(dir.z, 0, -dir.x).normalize(); up.crossVectors(dir, right).normalize();
     // Follow the player, snapped to whole shadow texels so the edges do not crawl.
     pos.set(f.x + f.tx * 30, f.y, f.z + f.tz * 30); const tx = SHADOW.w / 2048, ty = SHADOW.h / 2048, a = pos.dot(right), b = pos.dot(up);
@@ -94,11 +94,11 @@ export function createLighting(renderer, scene, world, poolSize = 8) {
       volume.uLPos.value[i].set(s.pos.x, s.pos.y, s.pos.z, s.lamp ? 1 : 0); volume.uLCol.value[i].set(s.color.r, s.color.g, s.color.b).multiplyScalar(I * (s.lamp ? .34 : .55)); volume.uLDir.value[i].set(0, -1, 0);
     });
     beams.forEach((l, i) => {
-      l.position.set(i ? .66 : -.66, .62, 2.1).applyMatrix4(m); l.target.position.set(i ? .9 : -.9, -.25, 26).applyMatrix4(m); l.target.updateMatrixWorld(); l.intensity = night ? (rain ? 300 : 210) : 34;
+      l.position.set(i ? spec.head[0] : -spec.head[0], spec.head[1], spec.head[2]).applyMatrix4(m); l.target.position.set(i ? .9 : -.9, -.25, 26).applyMatrix4(m); l.target.updateMatrixWorld(); l.intensity = night ? (rain ? 300 : 210) : 34;
       const k = poolSize + i; volume.uLPos.value[k].set(l.position.x, l.position.y, l.position.z, 2); volume.uLCol.value[k].set(1, .92, .8).multiplyScalar((night ? 40 : 24) * (api.inside ? .3 : 1)); volume.uLDir.value[k].copy(l.target.position).sub(l.position).normalize();
     });
     volume.uLPos.value[poolSize + 2].set(jet.position.x, jet.position.y, jet.position.z, 0); volume.uLCol.value[poolSize + 2].set(.30, .55, 1).multiplyScalar(boost * 11); volume.uLDir.value[poolSize + 2].set(0, -1, 0);
-    tails.forEach((l, i) => { const x = i ? .58 : -.58; l.position.set(x, .72, -2.25).applyMatrix4(m); l.target.position.set(x * 1.1, -.5, -4.1).applyMatrix4(m); l.target.updateMatrixWorld(); l.intensity = (braking ? 8 : 2.8) * (rain ? .6 : 1); });
+    tails.forEach((l, i) => { const x = i ? spec.tail[0] : -spec.tail[0]; l.position.set(x, spec.tail[1], spec.tail[2]).applyMatrix4(m); l.target.position.set(x * 1.1, -.5, -4.1).applyMatrix4(m); l.target.updateMatrixWorld(); l.intensity = (braking ? 8 : 2.8) * (rain ? .6 : 1); });
   }
   return { api, sun, pool, beams, tails, jet, get time() { return time; }, volume, setMode, update, get mode() { return cur; }, get night() { return night; }, get rain() { return rain > .5; }, count: N };
 }

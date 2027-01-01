@@ -46,3 +46,12 @@ body.touch #gauge { bottom: 92px; width: 150px; } body.touch .keys, #padkeys, bo
 @media (prefers-reduced-motion: reduce) { #toast, #load, .sign, #gain { transition: none; } }
 
 #touch .n { background: rgba(11, 78, 162, .75); }
+
+/* The garage sits beside the car on wide screens and under the signs on narrow ones. */
+#garage { position: fixed; right: var(--edge); bottom: 26px; width: 340px; padding: 16px 18px 18px; border-radius: 12px; background: var(--plate); } .paused #garage, .paused .only { display: none; }
+#garage .pick { display: grid; grid-template-columns: 46px 1fr 46px; align-items: center; text-align: center; } #garage .pick button { height: 52px; padding: 0 0 6px; background: rgba(244, 246, 245, .14); font: 800 38px/1 "Saira Condensed", sans-serif; } #garage .pick button:hover { background: rgba(244, 246, 245, .28); }
+#garage h2 { margin: 0; font: 800 42px/1 "Saira Condensed", sans-serif; } #carNo { font-size: 13px; color: var(--dim); } #garage.building h2 { opacity: .45; }
+#menu #carText { margin: 12px 0; max-width: none; min-height: 2.8em; font-size: 15px; line-height: 1.4; }
+#carStats { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; align-items: center; margin: 0; font-size: 14px; } #carStats dd { margin: 0; height: 7px; border-radius: 4px; background: rgba(244, 246, 245, .18); overflow: hidden; } #carStats i { display: block; height: 100%; border-radius: 4px; background: var(--sun); transition: width .25s; }
+#carPaints { display: flex; gap: 10px; margin-top: 16px; } #carPaints button { flex: 1; height: 32px; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .35); } #carPaints button[aria-pressed=true] { box-shadow: 0 0 0 2px var(--night), 0 0 0 4px var(--ink); }
+@media (max-width: 860px) { #garage { position: static; width: min(340px, 100%); margin-top: 26px; } }

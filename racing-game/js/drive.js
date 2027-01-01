@@ -2,7 +2,6 @@
 import * as THREE from 'three';
 import { clamp, damp, lerp, mod, smooth } from './util.js';
 import { at, camber, inTown, LENGTH, nearest } from './track.js';
-import { WHEEL_R } from './car.js';
 
 const G = 9.81, MASS = 1350, IZ = 2100, A = 1.28, B = 1.34, TOP = 78; // metres, kg; top speed in m/s
 export const TOP_SPEED = TOP;
@@ -11,11 +10,11 @@ const groundY = (n) => n.y + camber(n.d) - smooth(6.1, 7.4, Math.abs(n.d)) * .14
 
 export function createPlayer(car) {
   const p = { x: 0, z: 0, y: 0, h: 0, u: 0, v: 0, r: 0, steer: 0, s: 0, d: 0, dist: 0, throttle: 0, brake: 0, slip: 0, ax: 0, ay: 0, gear: 1, rpm: 0, hit: 0, roll: 0, pitch: 0, rollV: 0, pitchV: 0, shift: 0, nitro: .5, boost: 0, draft: 0, ignite: 0, assist: 1, auto: 0 };
-  p.place = (s, d, v = 0) => { const f = at(s, d); Object.assign(p, { x: f.x, z: f.z, h: f.h, u: v, v: 0, r: 0, steer: 0, s: mod(s, LENGTH), d, dist: s, roll: 0, pitch: 0, rollV: 0, pitchV: 0, hit: 0, ax: 0, ay: 0, slip: 0, boost: 0, draft: 0, ignite: 0, shift: 0 }); p.gear = Math.max(1, GEARS.findIndex((g) => g * .9 > v)); p.rpm = v / GEARS[p.gear]; pose(0); };
-  const GEARS = [0, 17, 28, 40, 53, 66, 84];
+  p.place = (s, d, v = 0) => { const f = at(s, d); Object.assign(p, { x: f.x, z: f.z, h: f.h, u: v, v: 0, r: 0, steer: 0, s: mod(s, LENGTH), d, dist: s, roll: 0, pitch: 0, rollV: 0, pitchV: 0, hit: 0, ax: 0, ay: 0, slip: 0, boost: 0, draft: 0, ignite: 0, shift: 0 }); p.gear = Math.max(1, GEARS.findIndex((g) => g * .9 * car.spec.tune.top > v)); p.rpm = v / ratio(p.gear); pose(0); };
+  const GEARS = [0, 17, 28, 40, 53, 66, 84], ratio = (g) => GEARS[g] * car.spec.tune.top;
 
   function step(dt, inp) {
-    const sp = Math.abs(p.u), grip = inp.wet ? 1.32 : 1.78, hb = inp.handbrake, road = at(p.s + 4 + sp * .32);
+    const tune = car.spec.tune, sp = Math.abs(p.u), grip = (inp.wet ? 1.32 * tune.wet : 1.78) * tune.grip, hb = inp.handbrake, road = at(p.s + 4 + sp * .32);
     // Nitro: a short burst that fades in and out, paid for from the bottle.
     const fire = inp.nitro && p.nitro > 0 && p.u > 2 && (p.boost > .05 || p.nitro > .08); if (fire && p.boost < .05) p.ignite = 1; p.boost = damp(p.boost, fire ? 1 : 0, fire ? 11 : 6, dt); if (p.boost < .004) p.boost = 0; p.ignite = Math.max(0, p.ignite - dt * 3.2); if (fire) p.nitro = Math.max(0, p.nitro - dt / 3.6);
     // Steering. Full lock asks for a little more than the tyres can hold, whatever the speed, so the wheel always answers.
@@ -26,7 +25,7 @@ export function createPlayer(car) {
     const off = Math.atan2(Math.sin(road.h - p.h), Math.cos(road.h - p.h)), want = Math.atan((A + B) * road.k) + off * .55, help = p.assist * smooth(7, 22, p.u) * (hb ? 0 : 1) * smooth(.42, .22, Math.abs(off)); p.auto = damp(p.auto, clamp(want, -maxSteer, maxSteer) * help * (key ? (Math.sign(want) === Math.sign(inp.steer) ? .35 : 0) : .55), 9, dt);
     p.steer = clamp(p.hand * maxSteer + p.auto + (p.u > 5 ? slide * (hb ? .35 : .78) - p.r * .012 : 0), -.62, .62); // the slide term is automatic counter-steer
     p.throttle = damp(p.throttle, inp.throttle, 9, dt); p.brake = damp(p.brake, inp.brake, 14, dt);
-    const top = TOP + p.boost * 13 + p.draft * 5; let fx = 0; const drive = (Math.min(8.6, 350 / Math.max(sp, 8)) * (1 - Math.pow(clamp(sp / top), 5)) + p.draft * 1.1) * MASS;
+    const top = TOP * tune.top + p.boost * 13 + p.draft * 5; let fx = 0; const drive = (Math.min(8.6, 350 / Math.max(sp, 8)) * tune.power * (1 - Math.pow(clamp(sp / top), 5)) + p.draft * 1.1) * MASS;
     if (p.shift <= 0) fx += p.throttle * drive; fx += p.boost * 7.4 * MASS * (1 - Math.pow(clamp(sp / top), 6)); if (p.brake > .01) fx += p.u > .6 ? -p.brake * 13.5 * MASS * (grip / 1.78) : -p.brake * 4.2 * MASS * (p.u > -11 ? 1 : 0);
     if (hb) fx -= Math.sign(p.u) * Math.min(sp, 1) * 4.2 * MASS; fx -= p.u * sp * .55 + p.u * 28; if (p.throttle < .05 && p.brake < .05) fx -= Math.sign(p.u) * Math.min(sp, 1) * .55 * MASS;
     const n = 4, h = dt / n; let fyF = 0, fyR = 0;
@@ -34,7 +33,7 @@ export function createPlayer(car) {
       const uu = Math.max(Math.abs(p.u), 3), dir = p.u < -.3 ? -1 : 1, load = p.ax * .035;
       const aF = Math.atan2(p.v + A * p.r, uu) - p.steer * dir, aR = Math.atan2(p.v - B * p.r, uu), down = 1 + (sp / TOP) ** 2 * .35;
       const tyre = (a, mu, stiff) => -mu * Math.sin(1.45 * Math.atan(stiff * a)) * MASS * G * .5 * down;
-      fyF = tyre(aF, grip * (1 - load * .4), 9.5); fyR = tyre(aR, grip * 1.10 * (hb ? .40 : 1 - p.throttle * .09 * smooth(4, 14, sp) * (inp.wet ? 1.7 : 1) * smooth(.02, .16, Math.abs(slide))), 12);
+      fyF = tyre(aF, grip * (1 - load * .4), 9.5); fyR = tyre(aR, grip * 1.10 * (hb ? .40 : 1 - p.throttle * .09 * tune.loose * smooth(4, 14, sp) * (inp.wet ? 1.7 : 1) * smooth(.02, .16, Math.abs(slide))), 12);
       const k = smooth(1, 5, Math.abs(p.u)); // at walking pace the car simply rolls where its wheels point
       const du = fx / MASS + p.v * p.r, dv = (fyF * Math.cos(p.steer) + fyR) / MASS - p.u * p.r, dr = (A * fyF - B * fyR) / IZ;
       p.u += du * h; p.v += dv * h; p.r += dr * h; p.r *= 1 - (hb ? .8 : 1.9) * h; if (!hb && Math.abs(p.v) > .5) { const c = p.v * (1 - Math.exp(-1.1 * h)); p.v -= c; } // a little stability, so a slide ends when you want it to
@@ -51,8 +50,8 @@ export function createPlayer(car) {
       if (out > 0) { const j = out * 1.25 * Math.sign(over); vx += f.tz * j; vz -= f.tx * j; p.bang = Math.max(p.bang ?? 0, out); p.scrape = Math.sign(over); const loss = clamp(1 - out * .014 - dt * .35, .6, 1); vx *= loss; vz *= loss; p.hit = Math.max(p.hit, clamp(out / 9)); p.u = vx * Math.sin(p.h) + vz * Math.cos(p.h); p.v = vx * Math.cos(p.h) - vz * Math.sin(p.h); p.r = p.r * .6 + Math.sign(over) * (Math.cos(rel) > 0 ? 1 : -1) * clamp(out * .10, 0, .9); }
     }
     // Gears only matter for the sound and the dial.
-    p.shift = Math.max(0, p.shift - dt); const g = Math.max(1, p.gear); if (sp > GEARS[g] * .97 && g < 6 && p.throttle > .2) { p.gear = g + 1; p.shift = .13; p.shifted = 1; } else if (g > 1 && sp < GEARS[g - 1] * .74) p.gear = g - 1;
-    p.rpm = damp(p.rpm, clamp(.16 + .84 * sp / GEARS[p.gear] + (sp < 3 ? inp.throttle * .4 : 0), .14, 1.02), 14, dt);
+    p.shift = Math.max(0, p.shift - dt); const g = Math.max(1, p.gear); if (sp > ratio(g) * .97 && g < 6 && p.throttle > .2) { p.gear = g + 1; p.shift = .13; p.shifted = 1; } else if (g > 1 && sp < ratio(g - 1) * .74) p.gear = g - 1;
+    p.rpm = damp(p.rpm, clamp(.16 + .84 * sp / ratio(p.gear) + (sp < 3 ? inp.throttle * .4 : 0), .14, 1.02), 14, dt);
     pose(dt);
   }
   const eul = new THREE.Euler(0, 0, 0, 'YXZ');
@@ -62,7 +61,7 @@ export function createPlayer(car) {
     // Body roll and pitch on springs.
     const sub = Math.min(dt, .05); p.rollV += ((p.ay * .0042 - p.roll) * 150 - p.rollV * 15) * sub; p.roll += p.rollV * sub; p.pitchV += ((-p.ax * .0032 - p.pitch) * 120 - p.pitchV * 13) * sub; p.pitch += p.pitchV * sub;
     car.chassis.rotation.set(p.pitch, 0, p.roll); car.chassis.position.y = -Math.abs(p.roll) * .1;
-    for (const w of car.wheels) { w.spin.rotation.x += p.u / WHEEL_R * dt; if (w.steers) w.pivot.rotation.y = p.steer; }
+    for (const w of car.wheels) { w.spin.rotation.x += p.u / car.spec.wheelR * dt; if (w.steers) w.pivot.rotation.y = p.steer; }
   }
   return Object.assign(p, { step, pose });
 }
@@ -83,7 +82,7 @@ export function createRival(car, { lane, pace, name, colour }) {
   const eul = new THREE.Euler(0, 0, 0, 'YXZ');
   function pose(dt) {
     at(a.s, a.d, f); a.x = f.x; a.z = f.z; a.h = f.h - Math.atan2(a.r, Math.max(a.v, 6)); car.root.position.set(f.x, groundY({ y: f.y, d: a.d }), f.z); eul.set(-Math.atan(f.ty), a.h, 0); car.root.rotation.copy(eul); car.chassis.rotation.z = a.v * a.v * f.k * .0035;
-    for (const w of car.wheels) { w.spin.rotation.x += a.v / WHEEL_R * dt; if (w.steers) w.pivot.rotation.y = clamp(f.k * 2.6, -.4, .4); }
+    for (const w of car.wheels) { w.spin.rotation.x += a.v / car.spec.wheelR * dt; if (w.steers) w.pivot.rotation.y = clamp(f.k * 2.6, -.4, .4); }
   }
   return a;
 }
@@ -120,7 +119,7 @@ export function createChase(camera, car) {
     const near = c.mode === 1, k = Math.tan(30 * Math.PI / 180) / Math.tan(c.fov * Math.PI / 360), dist = (near ? 4.9 : 6.1) * lerp(1, k, .62) + clamp(c.gap, -.5, 1.15), hgt = near ? 1.05 : 1.34, lx = c.lx + c.back * Math.PI;
     let sx = 0, sy = 0; const fast = (smooth(.8, 1, Math.abs(p.u) / TOP) + p.boost * .9 + c.kick * 1.2) * c.shake; if (fast > 0 || p.hit > 0) { const a = fast * .010 + p.hit * .05; sx = (Math.sin(t * 61) + Math.sin(t * 37.3 + 1)) * a * .5; sy = (Math.sin(t * 53 + 2) + Math.sin(t * 71.7)) * a * .5; }
     if (c.mode >= 2) { // fixed to the car, turned by the mouse
-      const b = c.mode === 3, E = b ? [0, 1.10, .62] : EYE; pos.set(E[0] + (b ? 0 : Math.sin(lx) * .05 - p.ay * .0016), E[1] + sy * .25, E[2] + (b ? 0 : -p.ax * .0022)).applyMatrix4(c.seat); q0.setFromRotationMatrix(c.seat); q1.setFromEuler(e.set(-c.ly - (b ? .03 : .055) - sy * .15, Math.PI + lx + (c.lx === 0 ? clamp(p.r * .10, -.10, .10) : 0), 0)); camera.position.copy(pos); camera.quaternion.copy(q0).multiply(q1);
+      const b = c.mode === 3, E = b ? car.spec.bonnet : EYE.map((v, i) => v + car.spec.cabin[i]); pos.set(E[0] + (b ? 0 : Math.sin(lx) * .05 - p.ay * .0016), E[1] + sy * .25, E[2] + (b ? 0 : -p.ax * .0022)).applyMatrix4(c.seat); q0.setFromRotationMatrix(c.seat); q1.setFromEuler(e.set(-c.ly - (b ? .03 : .055) - sy * .15, Math.PI + lx + (c.lx === 0 ? clamp(p.r * .10, -.10, .10) : 0), 0)); camera.position.copy(pos); camera.quaternion.copy(q0).multiply(q1);
     } else {
       const yaw = c.yaw + lx, pitch = c.ly, flat = dist * Math.cos(pitch); pos.set(p.x - Math.sin(yaw) * flat, c.y + hgt + Math.sin(pitch) * dist, p.z - Math.cos(yaw) * flat); const q = nearest(pos.x, pos.z, p.s), lim = limits(q.s), over = q.d > lim[1] + .55 ? q.d - lim[1] - .55 : q.d < lim[0] - .55 ? q.d - lim[0] + .55 : 0; if (over && pos.y < q.y + 2.2) { const f = at(q.s); pos.x += f.tz * over; pos.z -= f.tx * over; } pos.y = Math.max(pos.y, q.y + .55); pos.x += Math.cos(yaw) * sx; pos.z -= Math.sin(yaw) * sx; pos.y += sy;
       const ahead = 3.2 * Math.max(0, Math.cos(lx)) * (1 - clamp(Math.abs(lx) * .5)); look.set(p.x + Math.sin(p.h) * ahead, c.y + (near ? 1.02 : 1.16), p.z + Math.cos(p.h) * ahead); camera.position.copy(pos); camera.up.set(0, 1, 0); camera.lookAt(look); camera.rotateZ(c.lean);

@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { clamp, damp, lerp, shared } from './util.js';
 import { at, LENGTH, START } from './track.js';
-import { createCar } from './car.js';
+import { createCar, MODELS } from './car.js';
 import { createWorld } from './world.js';
 import { createLighting } from './light.js';
 import { createPipeline } from './post.js';
@@ -24,36 +24,47 @@ const coarse = matchMedia('(pointer: coarse)').matches;
 const post = createPipeline(renderer, scene, camera, world, light, { reflScale: num('refl', .5), rayScale: num('rays', .5), aoScale: num('ao', .5), samples: num('msaa', 4), pixelRatio: num('pr', coarse ? 1 : Math.min(devicePixelRatio, 1.5)) });
 
 // ---- Cars --------------------------------------------------------------------------
-const car = createCar({ detail: true }); scene.add(car.root);
-const RIVALS = [['Vega', 0x1f5fd0, '#4d8dff'], ['Orsini', 0xe8b21c, '#ffd23e'], ['Kade', 0xd9dde0, '#ffffff'], ['Moss', 0x1f8a55, '#4de08f']];
-const player = createPlayer(car), rivals = RIVALS.map(([name, color, colour], i) => { const c = createCar({ detail: false, color }); scene.add(c.root); return createRival(c, { name, colour, lane: i % 2 ? -2.3 : 2.3, pace: [1.0, .975, .955, .93][i] }); });
-for (const c of [car, ...rivals.map((r) => r.car)]) { const b = contactShadow(); c.root.add(b); post.noRefl.push(b); post.noCube.push(b); }
-const everyMat = new Set(); scene.traverse((o) => { if (o.isMesh) for (const m of [o.material].flat()) everyMat.add(m); });
-for (const k of ['paint', 'plainPaint', 'canopy', 'glass', 'mirror', 'trim', 'carbon']) { const m = car.mats[k]; if (m && 'envMap' in m) { m.envMap = post.cubeRT.texture; m.envMapIntensity = k === 'paint' || k === 'plainPaint' ? 1.25 : 1; } }
-post.addCar(car, { player: true }); rivals.forEach((r) => post.addCar(r.car));
+const garage = Object.values(MODELS), saved = { car: 'gt', paint: {} }; try { Object.assign(saved, JSON.parse(localStorage.getItem('coast-car') ?? '{}')); } catch { /* storage blocked */ }
+if (MODELS[params.get('car')]) saved.car = params.get('car'); if (!MODELS[saved.car]) saved.car = 'gt'; const paintOf = (id) => MODELS[id].paints[saved.paint[id] ?? 0] ?? MODELS[id].paints[0];
+const car = createCar({ model: saved.car, color: paintOf(saved.car) }); scene.add(car.root);
+const RIVALS = [['Vega', 0x1f5fd0, '#4d8dff', 'umbra'], ['Orsini', 0xe8b21c, '#ffd23e', 'gt'], ['Kade', 0xd9dde0, '#ffffff', 'switchback'], ['Moss', 0x1f8a55, '#4de08f', 'bruiser']];
+const player = createPlayer(car), rivals = RIVALS.map(([name, color, colour, model], i) => { const c = createCar({ model, detail: false, color }); scene.add(c.root); return createRival(c, { name, colour, lane: i % 2 ? -2.3 : 2.3, pace: [1.0, .975, .955, .93][i] }); });
+for (const c of [car, ...rivals.map((r) => r.car)]) { const b = c.blob = contactShadow(); b.scale.set(c.spec.size[0], 1, c.spec.size[1]); c.root.add(b); post.noRefl.push(b); post.noCube.push(b); }
+// Runs for every model the player's car puts on: live reflections in its paint, and a place in the motion blur pass.
+car.onBuild = () => { for (const k of ['paint', 'plainPaint', 'canopy', 'glass', 'mirror', 'trim', 'carbon']) { const m = car.mats[k]; if (m && 'envMap' in m) { m.envMap = post.cubeRT.texture; m.envMapIntensity = k === 'paint' || k === 'plainPaint' ? 1.25 : 1; } }
+post.addCar(car, { player: true }); }; car.onBuild(); rivals.forEach((r) => post.addCar(r.car));
 const rain = createRain(light); scene.add(rain); post.noRefl.push(rain); post.noCube.push(rain);
 
 const parts = createParticles(scene, light), skids = createSkids(scene), nitro = createNitro(car, parts), cockpit = createCockpit(car, 0x8f1620), jetV = new THREE.Vector4(), amb = new THREE.Color(), heat = new THREE.Vector3();
 post.noCube.push(parts.soft, parts.hot, skids.mesh, ...nitro.trails); post.noRefl.push(parts.soft, skids.mesh, nitro.pool, cockpit.root);
+
+// ---- Garage -------------------------------------------------------------------------
+let building = 0;
+function fitCar() { car.blob.scale.set(car.spec.size[0], 1, car.spec.size[1]); nitro.fit(); } fitCar();
+function showCar() { ui.garage(MODELS[saved.car], garage, saved.paint[saved.car] ?? 0); try { localStorage.setItem('coast-car', JSON.stringify(saved)); } catch { /* storage blocked */ } }
+function wearCar() { clearTimeout(building); building = 0; if (car.spec.id === saved.car && car.color === paintOf(saved.car)) return; car.use(saved.car, paintOf(saved.car)); fitCar(); player.pose(0); post.cut(); ui.building(false); }
+function pickCar(d) { saved.car = garage[(garage.findIndex((m) => m.id === saved.car) + d + garage.length) % garage.length].id; showCar(); if (car.has(saved.car)) { wearCar(); return; } ui.building(true); clearTimeout(building); building = setTimeout(wearCar, 120); } // a model is built the first time it is shown
+function pickPaint(i) { const n = MODELS[saved.car].paints.length; saved.paint[saved.car] = (i + n) % n; showCar(); if (car.spec.id === saved.car) wearCar(); }
 
 // ---- Game state ---------------------------------------------------------------------
 const chase = createChase(camera, car), audio = createAudio(), race = { on: false, laps: 2, lap: 1, time: 0, lapStart: 0, best: 0, pos: 1, wait: 0, done: false };
 const photo = { yaw: 2.5, pitch: .13, dist: 6.4 }; let state = 'menu', before = 'drive', t = 0, flash = 0;
 const f = {}, carPos = new THREE.Vector3(), target = new THREE.Vector3(); let timeScale = 1, perf = false, perfT = 0, fps = 60;
 
-function grid() { rivals.forEach((r, i) => { r.root.visible = true; r.place(START - 5 - (i >> 1) * 11 + (i % 2 ? -5 : 0) + 18, i % 2 ? -2.5 : 2.5); }); player.place(START - 11 - 12, 2.5); player.dist = START - 23; player.nitro = .6; chase.snap(player); skids.clear(); parts.clear(); }
+function grid() { wearCar(); rivals.forEach((r, i) => { r.root.visible = true; r.place(START - 5 - (i >> 1) * 11 + (i % 2 ? -5 : 0) + 18, i % 2 ? -2.5 : 2.5); }); player.place(START - 11 - 12, 2.5); player.dist = START - 23; player.nitro = .6; chase.snap(player); skids.clear(); parts.clear(); }
 function startRace() { grid(); Object.assign(race, { on: true, lap: 1, time: 0, lapStart: 0, best: 0, pos: 5, wait: 3.6, done: false }); setState('drive'); audio.scene = 'drive'; audio.start(); }
-function startFree() { race.on = false; race.wait = 0; rivals.forEach((r) => { r.root.visible = false; }); player.place(START + 20, 2.5); player.nitro = 1; chase.snap(player); skids.clear(); parts.clear(); setState('drive'); audio.scene = 'drive'; audio.start(); }
-function setState(s, text) { state = s; ui.state(s, text); post.cut(); ui.count(''); if (s === 'menu') { photo.yaw = 2.45; photo.pitch = .12; photo.dist = 6.3; } }
+function startFree() { wearCar(); race.on = false; race.wait = 0; rivals.forEach((r) => { r.root.visible = false; }); player.place(START + 20, 2.5); player.nitro = 1; chase.snap(player); skids.clear(); parts.clear(); setState('drive'); audio.scene = 'drive'; audio.start(); }
+function setState(s, text) { state = s; ui.state(s, text); post.cut(); ui.count(''); if (s === 'menu') { photo.yaw = .62; photo.pitch = .13; photo.dist = 7.2; } }
 function applyMode(o) { light.setMode(o); rain.visible = light.rain; rain.material.uniforms.uAmb.value.copy(scene.fog.color).multiplyScalar(light.night ? 2.2 : .8); ui.mode(light.time, light.rain); post.warm(carPos, [car.root]); post.cut(); }
 
 const INTRO = `Two laps of a ${(LENGTH / 1000).toFixed(1)} km coast road against four rivals.`; let wasLocked = false;
 const ui = createUI({
   padLost: () => { if (state === 'drive') setState('pause'); },
-  race: startRace, free: startFree, resume: () => setState('drive'), quit: () => { race.on = race.done = false; audio.scene = 'menu'; setState('menu', INTRO); },
+  race: startRace, free: startFree, resume: () => setState('drive'), car: pickCar, paint: pickPaint, quit: () => { race.on = race.done = false; audio.scene = 'menu'; setState('menu', INTRO); },
   key(c) {
     const flip = (k, label) => { post.flags[k] = !post.flags[k]; ui.syncPanel(); ui.toast(`${label} ${post.flags[k] ? 'on' : 'off'}`); };
-    if (c === 'KeyN') { applyMode({ time: { sunset: 'night', night: 'day', day: 'sunset' }[light.time] }); if (state !== 'menu') ui.toast({ day: 'Day', sunset: 'Sunset', night: 'Night' }[light.time]); }
+    if (state === 'menu' && (c === 'ArrowLeft' || c === 'ArrowRight')) pickCar(c === 'ArrowLeft' ? -1 : 1); else if (state === 'menu' && c === 'KeyC') pickPaint((saved.paint[saved.car] ?? 0) + 1);
+    else if (c === 'KeyN') { applyMode({ time: { sunset: 'night', night: 'day', day: 'sunset' }[light.time] }); if (state !== 'menu') ui.toast({ day: 'Day', sunset: 'Sunset', night: 'Night' }[light.time]); }
     else if (c === 'KeyV') { applyMode({ rain: !light.rain }); if (state !== 'menu') ui.toast(light.rain ? 'Rain' : 'Dry'); }
     else if (c === 'KeyG') flip('grade', 'Colour grade'); else if (c === 'KeyB') flip('blur', 'Motion blur'); else if (c === 'KeyT') ui.togglePanel();
     else if (c === 'KeyK') { const v = audio.toggleMusic(); ui.music(v); if (state !== 'menu') ui.toast(v ? 'Music on' : 'Music off'); } else if (c === 'KeyM') ui.toast(audio.toggle() ? 'Sound off' : 'Sound on'); else if (c === 'KeyF') { perf = !perf; if (perf) post.startTiming(!post.hasTimer); else { post.stopTiming(); ui.perf(null); } }
@@ -75,7 +86,7 @@ document.addEventListener('pointerlockchange', () => { const on = document.point
 addEventListener('mousemove', (e) => { if (state === 'drive' && !coarse) chase.look(clamp(e.movementX, -160, 160), clamp(e.movementY, -160, 160), ui.sens); });
 canvas.addEventListener('pointermove', (e) => { if (state === 'photo' && e.buttons) { photo.yaw -= e.movementX * .005; photo.pitch = clamp(photo.pitch + e.movementY * .004, -.02, 1.3); } });
 for (const k of ['pointerdown', 'keydown']) addEventListener(k, () => audio.start()); // browsers only allow sound after a click or key
-ui.music(audio.music);
+ui.music(audio.music); showCar();
 canvas.addEventListener('wheel', (e) => { if (state === 'photo') { photo.dist = clamp(photo.dist * Math.exp(e.deltaY * .001), 3.4, 16); } }, { passive: true });
 
 // ---- One step of the game --------------------------------------------------------------
@@ -115,16 +126,16 @@ const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 function placeCamera(dt) {
   if (state === 'drive') { chase.place(player, t); post.flags.dof = 0; return; }
   if (state === 'photo') { const i = ui.input(), k = (v) => (Math.abs(v ?? 0) > .12 ? v : 0); photo.yaw -= k(i.lookX) * 2.2 * dt; photo.pitch = clamp(photo.pitch + k(i.lookY) * 1.3 * dt, -.02, 1.3); photo.dist = clamp(photo.dist * Math.exp((i.brake - i.throttle) * dt), 3.4, 16); }
-  if (state === 'menu') photo.yaw += dt * .05; const y = player.h + photo.yaw, cp = Math.cos(photo.pitch), near = camera.aspect > 1.2 && state === 'menu' ? .9 : 0;
+  if (state === 'menu') photo.yaw += dt * .05; const y = player.h + photo.yaw, cp = Math.cos(photo.pitch), near = state !== 'menu' || camera.aspect < 1.2 ? 0 : innerWidth > 860 ? .32 : 1;
   target.set(player.x, player.y + .62, player.z); camera.up.set(0, 1, 0); camera.position.set(target.x + Math.sin(y) * cp * photo.dist, Math.max(target.y + Math.sin(photo.pitch) * photo.dist, player.y + .3), target.z + Math.cos(y) * cp * photo.dist);
   target.x += Math.cos(y) * -near * 1.6; target.z -= Math.sin(y) * -near * 1.6; camera.lookAt(target); if (camera.fov !== 42) { camera.fov = 42; camera.updateProjectionMatrix(); } post.flags.dof = 1; post.flags.focus = photo.dist;
 }
 
 function draw(dt) {
   shared.uTime.value = t; car.root.updateMatrixWorld(true); at(player.s, 0, f); const braking = player.brake > .1 || race.wait > 0;
-  light.update(car.root, f, braking, clamp(player.boost + player.ignite * .6, 0, 1.5));
+  light.update(car, f, braking, clamp(player.boost + player.ignite * .6, 0, 1.5));
   const inside = light.api.inside = state === 'drive' && chase.mode === 2; cockpit.show(inside); cockpit.update(player, t, light.night); if (inside) cockpit.mirror(renderer, scene); post.M.vel.uniforms.uNear.value = inside ? 1.15 : 0;
-  heat.set(0, .5, -3.1).applyMatrix4(car.root.matrixWorld).project(camera); post.M.comp.uniforms.uHeat.value.set(heat.x * .5 + .5, heat.y * .5 + .5, .16, heat.z < 1 && !inside ? player.boost : 0);
+  heat.set(0, car.spec.pipe[1] + .1, car.spec.pipe[2] - .8).applyMatrix4(car.root.matrixWorld).project(camera); post.M.comp.uniforms.uHeat.value.set(heat.x * .5 + .5, heat.y * .5 + .5, .16, heat.z < 1 && !inside ? player.boost : 0);
   jetV.set(light.jet.position.x, light.jet.position.y, light.jet.position.z, player.boost * 5); amb.copy(scene.fog.color).multiplyScalar(light.night ? 2.6 : .75); parts.flush(amb, jetV);
   const on = light.pool[0].visible, glow = (m, b) => { m.tail.emissiveIntensity = b ? (on ? 7.5 : 6) : on ? 3.6 : 2.0; }; glow(car.mats, braking); for (const r of rivals) glow(r.car.mats, r.braking);
   for (const m of [car.mats, ...rivals.map((r) => r.car.mats)]) { m.head.emissiveIntensity = on ? 9 : 1.4; m.drl.emissiveIntensity = on ? 3 : 2.2; }
@@ -134,7 +145,7 @@ function draw(dt) {
 
 function step(dt, input = ui.input()) {
   t += dt; if (state === 'drive') { const n = Math.max(1, Math.ceil(dt / (1 / 90))); for (let i = 0; i < n; i++) simulate(dt / n, { ...input }); if (input.lookX || input.lookY) { const k = (v) => (Math.abs(v) > .12 ? v : 0); if (k(input.lookX) || k(input.lookY)) chase.look(k(input.lookX) * 900 * dt, k(input.lookY) * 600 * dt); } chase.step(player, dt, input.back); shared.uTime.value = t; car.root.updateMatrixWorld(true); effects(dt); nitro.update(player, dt, t, chase.mode === 2); ui.hud(player, rivals, race, dt); }
-  audio.update(player, { active: state === 'drive', wet: light.rain }); placeCamera(dt);
+  audio.update(player, { active: state === 'drive', wet: light.rain, pitch: car.spec.tune.pitch }); placeCamera(dt);
 }
 function resize() { post.resize(innerWidth, innerHeight); } addEventListener('resize', resize);
 
@@ -148,7 +159,7 @@ resize(); player.place(START + 20, 2.5); rivals.forEach((r) => { r.place(START, 
 applyMode({ night: params.has('night'), rain: params.has('rain') }); if (params.has('day')) applyMode({ time: 'day' }); setState('menu', INTRO); step(.001, { steer: 0, throttle: 0, brake: 0, handbrake: false }); draw(1 / 60); ui.loaded();
 
 // Hooks for tests and screenshots.
-window.__game = { THREE, renderer, scene, camera, world, light, post, player, rivals, race, chase, photo, ui, car, cockpit, parts, audio, step, draw, startRace, startFree, applyMode, setState, rain, simulate, get state() { return state; },
+window.__game = { THREE, pickCar, pickPaint, wearCar, renderer, scene, camera, world, light, post, player, rivals, race, chase, photo, ui, car, cockpit, parts, audio, step, draw, startRace, startFree, applyMode, setState, rain, simulate, get state() { return state; },
   // Put the car on the road at distance s and speed v, as if it had been driving there.
   pose(s, v = 0, { d = 2.6, steer = 0, mode = 0 } = {}) { race.on = false; state = 'drive'; ui.state('drive'); rivals.forEach((r) => { r.root.visible = false; }); chase.mode = mode; player.place(s, d, v); chase.snap(player); post.cut(); },
   frames(n, dt = 1 / 60, inp = {}) { for (let i = 0; i < n; i++) { step(dt, { steer: 0, throttle: 0, brake: 0, handbrake: false, ...inp }); if (i >= n - 3) draw(dt); } } };
