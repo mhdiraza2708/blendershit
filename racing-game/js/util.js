@@ -79,6 +79,7 @@ export const shared = {
 Object.assign(shared, {
   uSunDir: { value: new THREE.Vector3(0, 1, 0) }, uSunCol: { value: new THREE.Color() }, uFogSun: { value: new THREE.Color() },
   uLit: { value: 0 }, uNoise: { value: null },
+  uRockN: { value: null }, uGroundN: { value: null }, uBarkN: { value: null }, uPlasterN: { value: null },
 });
 
 // Tileable noise texture: r = broad fbm, g = fine grain, b = aggregate stones, a = medium fbm.
@@ -100,6 +101,26 @@ function tileNoise(x, y, p, seed) {
     return [clamp(f(x, y, 4, 6, 1) * 1.7 - .35), f(x, y, 128, 2, 20), clamp((1 - d * 1.25) * (.45 + .55 * tone)), clamp(f(x, y, 16, 4, 40) * 1.6 - .3)];
   });
 }
+
+// Tiling normal maps, made from height fields: xy = slope, z = height, w = cavity (0 in cracks).
+{
+  const N = 256, wrapN = (x, y, p, seed) => tileNoise(x / N * p, y / N * p, p, seed), fb = (x, y, p, oct, seed, k = .5) => { let s = 0, a = .5, t = 0; for (let i = 0; i < oct; i++, p *= 2) { s += a * wrapN(x, y, p, seed + i); t += a; a *= k; } return s / t; };
+  const cells = (seed, S) => { const r = rng(seed), q = Array.from({ length: S * S }, () => [r(), r(), r()]); return (x, y, sx = 1) => { const u = x / N * S, v = y / N * S, iu = Math.floor(u), iv = Math.floor(v); let a = 9, b = 9, id = 0; for (let j = -1; j < 2; j++) for (let i = -1; i < 2; i++) { const c = q[mod(iv + j, S) * S + mod(iu + i, S)], e = Math.hypot((iu + i + c[0] - u) * sx, iv + j + c[1] - v); if (e < a) { b = a; a = e; id = c[2]; } else if (e < b) b = e; } return [b - a, id, a]; }; };
+  const make = (h, k) => { const H = new Float32Array(N * N); let lo = 9, hi = -9; for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const v = H[y * N + x] = h(x, y); lo = Math.min(lo, v); hi = Math.max(hi, v); }
+    const g = (x, y) => H[mod(y, N) * N + mod(x, N)]; return dataTexture(N, (x, y) => { const dx = (g(x - 1, y) - g(x + 1, y)) * k, dy = (g(x, y - 1) - g(x, y + 1)) * k, l = Math.hypot(dx, dy, 1), v = (g(x, y) - lo) / (hi - lo), cav = (g(x - 3, y) + g(x + 3, y) + g(x, y - 3) + g(x, y + 3)) / 4 - g(x, y); return [dx / l * .5 + .5, dy / l * .5 + .5, v, clamp(1 - cav * 6)]; }); };
+  const c1 = cells(5, 7), c2 = cells(6, 19), c3 = cells(8, 34), c4 = cells(9, 9);
+  shared.uRockN.value = make((x, y) => { const w = (fb(x, y, 5, 3, 60) - .5) * 40, a = c1(x + w, y + w * .6), b = c2(x + w * .5, y); return smooth(0, .22, a[0]) * .34 + a[1] * .30 + smooth(0, .25, b[0]) * .12 + b[1] * .12 + fb(x, y, 8, 5, 61) * .42; }, 9);
+  shared.uGroundN.value = make((x, y) => { const a = c3(x, y), b = c4(x, y); return fb(x, y, 10, 5, 70, .62) * .9 + (1 - smooth(.1, .5, a[2])) * .22 * (a[1] > .6 ? 1 : .2) + (1 - smooth(0, .6, b[2])) * .2; }, 7);
+  shared.uBarkN.value = make((x, y) => { const w = (fb(x, y, 4, 3, 80) - .5) * 26, a = c2((x + w) * 1, y * 1, 2.4), v = Math.abs(wrapN(x + w, y * .25, 16, 82) - .5) * 2; return smooth(0, .3, v) * .6 + smooth(0, .3, a[0]) * .25 + fb(x, y, 16, 3, 84) * .3; }, 6);
+  shared.uPlasterN.value = make((x, y) => fb(x, y, 6, 5, 90, .6) * .7 + smooth(.52, .6, fb(x, y, 4, 4, 95)) * .18, 5);
+}
+
+// Shader helpers: lay a tangent-space normal map over any surface, or turn a painted height into relief.
+export const GLSL_NMAP = `
+vec3 nmapAt(vec3 N, vec3 P, vec2 uv, vec2 xy, float k){ vec3 a = dFdx(P), b = dFdy(P); vec2 s = dFdx(uv), t = dFdy(uv); vec3 pb = cross(N, a), pa = cross(b, N), T = pa * s.x + pb * t.x, B = pa * s.y + pb * t.y; float m = inversesqrt(max(max(dot(T, T), dot(B, B)), 1e-12)); return normalize(T * m * xy.x * k + B * m * xy.y * k + N); }
+vec3 reliefAt(vec3 N, vec3 P, float h){ vec3 a = dFdx(P), b = dFdy(P), r1 = cross(b, N), r2 = cross(N, a); float det = dot(a, r1); det *= gl_FrontFacing ? 1. : -1.; vec3 g = sign(det) * (dFdx(h) * r1 + dFdy(h) * r2); float l = length(g) / max(abs(det), 1e-9); g *= min(1., 1.6 / max(l, 1e-5)); return normalize(abs(det) * N - g); }
+vec4 triN(sampler2D t, vec3 p, vec3 n){ vec3 w = pow(abs(n), vec3(4.)); w /= w.x + w.y + w.z; return texture2D(t, p.zy) * w.x + texture2D(t, p.xz) * w.y + texture2D(t, p.xy) * w.z; }
+`;
 
 // Directional haze: every fogged material gets a warm tint towards the sun.
 THREE.ShaderChunk.fog_pars_vertex = '#ifdef USE_FOG\nvarying vec3 vFogDir;\n#endif';

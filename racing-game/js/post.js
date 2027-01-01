@@ -37,7 +37,7 @@ export function createPipeline(renderer, scene, camera, world, light, opts = {})
 
   const M = {};
   // Camera motion from depth: where was this point on the last frame?
-  M.vel = fs(`${DEPTH} uniform mat4 uPrevVP; void main(){ float d = rawZ(vUv); vec4 p = uPrevVP * vec4(worldAt(vUv, d), 1.); gl_FragColor = vec4(vUv - (p.xy / p.w * .5 + .5), 0., 1.); }`, { ...common, uPrevVP: { value: new THREE.Matrix4() } });
+  M.vel = fs(`${DEPTH} uniform mat4 uPrevVP; uniform float uNear; void main(){ float d = rawZ(vUv); if (linZ(d) < uNear) { gl_FragColor = vec4(0., 0., 1., 1.); return; } vec4 p = uPrevVP * vec4(worldAt(vUv, d), 1.); gl_FragColor = vec4(vUv - (p.xy / p.w * .5 + .5), 0., 1.); }`, { ...common, uPrevVP: { value: new THREE.Matrix4() }, uNear: { value: 0 } });
   // Ambient occlusion, half a metre around each point.
   M.ao = fs(`${DEPTH} uniform vec2 uPx; uniform float uProj, uFrame; void main(){
       float d = rawZ(vUv); if (d >= .9999) { gl_FragColor = vec4(1.); return; }
@@ -51,22 +51,24 @@ export function createPipeline(renderer, scene, camera, world, light, opts = {})
   const NL = light.count;
   M.ray = fs(`#define NL ${NL}
     ${DEPTH}
-    uniform vec4 uLPos[NL]; uniform vec3 uLCol[NL], uLDir[NL]; uniform sampler2D tShadow, uNoise; uniform mat4 uShadowM; uniform vec3 uSunDir, uSunC; uniform float uTime, uHaze, uFrame, uLamps;
+    uniform vec4 uLPos[NL]; uniform vec3 uLCol[NL], uLDir[NL]; uniform sampler2D tShadow, uNoise; uniform mat4 uShadowM; uniform vec3 uSunDir, uSunC; uniform vec3 uAir; uniform float uTime, uHaze, uMist, uFloor, uFrame, uLamps;
     float unpack(vec4 v){ return dot(v, vec4(255. / 256., 255. / 65536., 255. / 16777216., 1. / 16777216.)); }
-    float density(vec3 p){ vec2 q = p.xz * .017 + vec2(uTime * .006, uTime * .0035) + p.y * .03; float n = texture2D(uNoise, q).r * .65 + texture2D(uNoise, q * 2.7 - uTime * .004).a * .35; return uHaze * (.35 + 1.3 * smoothstep(.25, .75, n)) * exp(-max(p.y - uCam.y, 0.) * .05); }
+    float density(vec3 p){ vec2 q = p.xz * .017 + vec2(uTime * .006, uTime * .0035) + p.y * .03; float n = texture2D(uNoise, q).r * .65 + texture2D(uNoise, q * 2.7 - uTime * .004).a * .35; float m = texture2D(uNoise, p.xz * .0062 - uTime * vec2(.0016, .0009)).r; // a bank of low mist that drifts across the road
+      return uHaze * (.35 + 1.3 * smoothstep(.25, .75, n)) * exp(-max(p.y - uCam.y, 0.) * .05) + uMist * smoothstep(.30, .80, m * .7 + n * .45) * exp(-max(p.y - uFloor, 0.) * .62); }
     void main(){
-      vec3 W = worldAt(vUv, rawZ(vUv)), D = W - uCam; float L = length(D), far = min(L, 75.); D /= L; vec3 sum = vec3(0.); float j = ign(gl_FragCoord.xy + mod(uFrame, 8.) * 5.588), g = dot(D, uSunDir), sunPh = .18 + 1.1 * pow(max(g, 0.), 6.), prev = 0.;
+      vec3 W = worldAt(vUv, rawZ(vUv)), D = W - uCam; float L = length(D), far = min(L, mix(130., 75., uLamps)); D /= L; vec3 sum = vec3(0.); float tr = 1.; float j = ign(gl_FragCoord.xy + mod(uFrame, 8.) * 5.588), g = dot(D, uSunDir), sunPh = .18 + 1.1 * pow(max(g, 0.), 6.), prev = 0.;
       for (int i = 0; i < 24; i++) {
-        float f = (float(i) + j) / 24., t = far * f * mix(.35, 1., f), dt = far / 24. * (.35 + 1.3 * f); vec3 p = uCam + D * t; float dn = density(p) * dt;
-        if (dot(uSunC, uSunC) > 1e-4) { vec4 s = uShadowM * vec4(p, 1.); vec2 e = abs(s.xy - .5); float lit = max(e.x, e.y) > .5 ? .55 : step(s.z - .0008, unpack(texture2D(tShadow, s.xy))); sum += uSunC * lit * sunPh * dn; }
+        float f = (float(i) + j) / 24., t = far * f * mix(.35, 1., f), dt = far / 24. * (.35 + 1.3 * f); vec3 p = uCam + D * t; float dn = density(p) * dt; vec3 add = uAir * dn; tr *= exp(-dn * 1.15);
+        if (dot(uSunC, uSunC) > 1e-4) { vec4 s = uShadowM * vec4(p, 1.); vec2 e = abs(s.xy - .5); float lit = max(e.x, e.y) > .5 ? .55 : step(s.z - .0008, unpack(texture2D(tShadow, s.xy))); add += uSunC * lit * sunPh * dn; }
         if (uLamps > .5) for (int k = 0; k < NL; k++) { vec3 v = p - uLPos[k].xyz; float r2 = dot(v, v), r = sqrt(r2); vec3 n = v / max(r, .01); float c = dot(n, uLDir[k]), a;
           if (uLPos[k].w > 1.5) a = smoothstep(.915, .985, c) / (1. + r2 * .05) * smoothstep(60., 20., r) * .05 * (1. + 2. * pow(max(dot(D, -uLDir[k]), 0.), 4.));
           else if (uLPos[k].w > .5) a = smoothstep(.42, .86, c) / (1.2 + r2) * .32; else a = smoothstep(16., 3., r) / (1.6 + r2) * .16;
-          sum += uLCol[k] * a * dn; }
+          add += uLCol[k] * a * dn; }
+        sum += add * tr;
       }
-      gl_FragColor = vec4(min(sum, vec3(8.)), 1.); }`, { ...common, ...light.volume, tShadow: { value: null }, uNoise: shared.uNoise, uShadowM: { value: light.sun.shadow.matrix }, uSunDir: shared.uSunDir, uSunC: { value: new THREE.Vector3() }, uTime: shared.uTime, uHaze: { value: .02 }, uLamps: { value: 0 } });
-  M.rayBlur = fs(`${DEPTH} uniform sampler2D tIn; uniform vec2 uDir; void main(){ float z = linZ(rawZ(vUv)), w = 0.; vec3 s = vec3(0.); for (int i = -4; i <= 4; i++) { vec2 q = vUv + uDir * float(i); float k = exp(-float(i * i) * .11) * (max(0., 1. - abs(linZ(rawZ(q)) - z) / (1. + z * .12)) + 1e-3); s += texture2D(tIn, q).rgb * k; w += k; } gl_FragColor = vec4(s / w, 1.); }`, { ...common, tIn: tex(null), uDir: px() });
-  M.comp = fs(`uniform sampler2D tScene, tAO, tRay; uniform float uAO, uRay; varying vec2 vUv; void main(){ vec3 c = texture2D(tScene, vUv).rgb; float l = max(c.r, max(c.g, c.b)), ao = mix(1., pow(texture2D(tAO, vUv).r, uAO * 1.25), step(.001, uAO)); c *= mix(ao, 1., smoothstep(.9, 2.5, l)); c += texture2D(tRay, vUv).rgb * uRay; gl_FragColor = vec4(max(c, 0.), 1.); }`, { tScene: tex(T.scene), tAO: tex(T.ao2), tRay: tex(T.ray), uAO: { value: 1 }, uRay: { value: 1 } });
+      gl_FragColor = vec4(min(sum, vec3(8.)), tr); }`, { ...common, ...light.volume, tShadow: { value: null }, uNoise: shared.uNoise, uShadowM: { value: light.sun.shadow.matrix }, uSunDir: shared.uSunDir, uSunC: { value: new THREE.Vector3() }, uTime: shared.uTime, uHaze: { value: .02 }, uMist: { value: 0 }, uFloor: { value: 0 }, uAir: { value: new THREE.Vector3() }, uLamps: { value: 0 } });
+  M.rayBlur = fs(`${DEPTH} uniform sampler2D tIn; uniform vec2 uDir; void main(){ float z = linZ(rawZ(vUv)), w = 0.; vec4 s = vec4(0.); for (int i = -4; i <= 4; i++) { vec2 q = vUv + uDir * float(i); float k = exp(-float(i * i) * .11) * (max(0., 1. - abs(linZ(rawZ(q)) - z) / (1. + z * .12)) + 1e-3); s += texture2D(tIn, q) * k; w += k; } gl_FragColor = s / w; }`, { ...common, tIn: tex(null), uDir: px() });
+  M.comp = fs(`uniform sampler2D tScene, tAO, tRay, uNoise; uniform float uAO, uRay, uTime; uniform vec4 uHeat; varying vec2 vUv; void main(){ vec2 h = (vUv - uHeat.xy) / uHeat.z; float hk = uHeat.w * exp(-dot(h, h) * 1.6); vec2 hq = vUv; if (hk > .01) hq += (vec2(texture2D(uNoise, vUv * 2.2 - vec2(0., uTime * 1.1)).r, texture2D(uNoise, vUv * 2.7 + vec2(.4, -uTime * 1.4)).a) - .5) * hk * uHeat.z * .10; vec3 c = texture2D(tScene, hq).rgb; float l = max(c.r, max(c.g, c.b)), ao = mix(1., pow(texture2D(tAO, vUv).r, uAO * 1.25), step(.001, uAO)); c *= mix(ao, 1., smoothstep(.9, 2.5, l)); vec4 fogv = texture2D(tRay, vUv); c = c * mix(1., fogv.a, min(uRay, 1.)) + fogv.rgb * uRay; gl_FragColor = vec4(max(c, 0.), 1.); }`, { tScene: tex(T.scene), tAO: tex(T.ao2), tRay: tex(T.ray), uAO: { value: 1 }, uRay: { value: 1 }, uNoise: shared.uNoise, uTime: shared.uTime, uHeat: { value: new THREE.Vector4(0, 0, 1, 0) } });
   // Motion blur, 12 samples along the velocity. The player's car never smears into the street.
   M.blur = fs(`uniform sampler2D tIn, tVel; uniform float uScale, uFrame, uAspect; varying vec2 vUv; float ign(vec2 p){ return fract(52.9829189 * fract(dot(p, vec2(.06711056, .00583715)))); }
     void main(){ vec4 v = texture2D(tVel, vUv); vec2 d = v.xy * uScale; float l = length(d * vec2(uAspect, 1.)); d *= min(1., .085 / max(l, 1e-5)); vec3 c = texture2D(tIn, vUv).rgb; if (l < .0006) { gl_FragColor = vec4(c, 1.); return; }
@@ -188,7 +190,7 @@ export function createPipeline(renderer, scene, camera, world, light, opts = {})
       if (blurOn) pass('velocity', () => { M.vel.uniforms.uPrevVP.value.copy(V.prev.value); draw(M.vel, T.vel); renderer.autoClear = false; renderer.render(velScene, camera); renderer.autoClear = true; });
       if (flags.ao) pass('ambient occlusion', () => { M.ao.uniforms.uProj.value = .5 * camera.projectionMatrix.elements[5]; draw(M.ao, T.ao); draw(M.aoBlur, T.ao2); });
       const rays = flags.rays && set.shafts > 0;
-      if (rays) pass('light shafts', () => { const u = M.ray.uniforms; u.tShadow.value = light.sun.shadow.map.texture; u.uHaze.value = mode.haze; u.uSunC.value.set(light.sun.color.r, light.sun.color.g, light.sun.color.b).multiplyScalar(light.night ? 0 : Math.min(light.sun.intensity, 8) * .28); u.uLamps.value = light.pool[0].visible ? 1 : 0; draw(M.ray, T.ray);
+      if (rays) pass('light shafts', () => { const u = M.ray.uniforms; u.tShadow.value = light.sun.shadow.map.texture; u.uHaze.value = mode.haze; u.uMist.value = mode.mist ?? 0; u.uFloor.value = f.y; u.uAir.value.set(scene.fog.color.r, scene.fog.color.g, scene.fog.color.b).multiplyScalar(.55); u.uSunC.value.set(light.sun.color.r, light.sun.color.g, light.sun.color.b).multiplyScalar(light.night ? 0 : Math.min(light.sun.intensity, 8) * .28); u.uLamps.value = light.pool[0].visible ? 1 : 0; draw(M.ray, T.ray);
         M.rayBlur.uniforms.tIn.value = T.ray.texture; M.rayBlur.uniforms.uDir.value.set(1.3 / T.ray.width, 0); draw(M.rayBlur, T.ray2); M.rayBlur.uniforms.tIn.value = T.ray2.texture; M.rayBlur.uniforms.uDir.value.set(0, 1.3 / T.ray.height); draw(M.rayBlur, T.ray); });
       pass('combine', () => { M.comp.uniforms.uAO.value = flags.ao ? set.occlusion : 0; M.comp.uniforms.uRay.value = rays ? set.shafts : 0; draw(M.comp, T.a); });
       let src = T.a;

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Coast Run</title>
-<meta name="claude:search" content="Coast Run, a 3D driving and racing game in the browser, in the style of open-road arcade racers such as Forza Horizon. Race a red supercar for two laps of a coast road against four rivals, or drive freely, at sunset or at night, dry or in rain. Keyboard, gamepad and touch controls, a photo mode and picture settings.">
+<meta name="claude:search" content="Coast Run, a 3D driving and racing game in the browser, in the style of open-road arcade racers such as Forza Horizon. Race a red supercar for two laps of a coast road against four rivals, with nitro boost and a cockpit view you turn with the mouse, or drive freely by day, at sunset or at night, dry or in rain. Keyboard, gamepad and touch controls, a photo mode and picture settings.">
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="./style.css">
 <script type="importmap">
@@ -14,30 +14,37 @@
 <body>
 <canvas id="c"></canvas>
 
+<div id="edge"></div>
 <div id="hud" hidden>
   <div id="place"><b id="pos">1</b><span id="posOf">of 5</span></div>
   <div id="laps"><span id="lap">Lap 1 of 2</span><span id="time">0:00.0</span><span id="best"></span></div>
   <canvas id="map" width="240" height="240"></canvas>
-  <div id="dial"><div id="rev"><i id="revBar"></i></div><div id="read"><span id="gear">1</span><span id="speed">0</span><small>km/h</small></div></div>
+  <div id="gain"></div>
+  <canvas id="gauge" role="img" aria-label="Rev counter, speed, gear and nitro"></canvas>
 </div>
 <div id="count" aria-live="assertive"></div>
 <div id="toast" role="status"></div>
 
 <main id="menu">
-  <h1>Coast Run</h1>
-  <p id="menuText">Two laps of a 2.8 km coast road against four rivals.</p>
-  <div class="go"><button id="race">Start race</button><button id="free" class="quiet">Free drive</button></div>
-  <div class="opts"><button id="optNight" class="opt" aria-pressed="false">Night</button><button id="optRain" class="opt" aria-pressed="false">Rain</button></div>
+  <h1 id="title">Coast Run</h1>
+  <p id="menuText">Two laps of a coast road against four rivals.</p>
+  <nav id="post">
+    <button id="resume" class="sign white"><b>Resume</b></button>
+    <button id="race" class="sign blue"><b>Race</b><small>2 laps, 4 rivals</small></button>
+    <button id="free" class="sign brown"><b>Free drive</b><small>Open road</small></button>
+    <button id="quit" class="sign yellow"><b>Main menu</b></button>
+  </nav>
+  <div class="opts"><button id="optNight" class="opt" aria-label="Time of day">Sunset</button><button id="optRain" class="opt" aria-pressed="false">Rain</button></div>
   <dl id="keys">
-    <dt>W A S D</dt><dd>Drive (arrow keys too)</dd><dt>Space</dt><dd>Handbrake</dd><dt>C</dt><dd>Camera</dd><dt>R</dt><dd>Back to the road</dd>
-    <dt>N / V</dt><dd>Night / rain</dd><dt>G / B</dt><dd>Colour grade / motion blur on and off</dd><dt>T</dt><dd>Picture settings</dd><dt>P</dt><dd>Photo mode</dd><dt>F</dt><dd>Cost of each pass</dd><dt>M / Esc</dt><dd>Mute / menu</dd>
+    <dt>W A S D</dt><dd>Drive (arrow keys too)</dd><dt>Shift or E</dt><dd>Nitro: drift, overtake or tuck in behind a rival to fill it</dd><dt>Space</dt><dd>Handbrake</dd><dt>Mouse</dt><dd>Look around (click to lock the pointer)</dd><dt>C / Q</dt><dd>Camera: chase, close, cockpit, bonnet / look back</dd>
+    <dt>R</dt><dd>Back to the road</dd><dt>N / V</dt><dd>Time of day / rain</dd><dt>T / P</dt><dd>Picture settings / photo mode</dd><dt>G / B / F</dt><dd>Grade, motion blur, pass costs</dd><dt>M / Esc</dt><dd>Mute / pause</dd>
   </dl>
 </main>
 
 <aside id="panel" hidden aria-label="Picture settings"></aside>
 <pre id="perf" hidden></pre>
 <div id="photo" hidden>Drag to orbit, scroll to zoom. <b>H</b> hides this line, <b>P</b> goes back.</div>
-<div id="touch" hidden><button data-k="left" aria-label="Steer left">◀</button><button data-k="right" aria-label="Steer right">▶</button><button data-k="brake">Brake</button><button data-k="gas">Go</button></div>
+<div id="touch" hidden><button data-k="left" aria-label="Steer left">◀</button><button data-k="right" aria-label="Steer right">▶</button><button data-k="nitro" class="n">Nitro</button><button data-k="brake">Brake</button><button data-k="gas">Go</button></div>
 <div id="load"><span>Building the coast road…</span></div>
 <script type="module" src="./js/main.js"></script>
 </body>

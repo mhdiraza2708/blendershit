@@ -3,9 +3,11 @@ import * as THREE from 'three';
 import { clamp, GLSL_NOISE, lerp, mod, patch, shared, smooth } from './util.js';
 
 export const ROAD_HALF = 5.6;
-const CONTROL = [ // x, height, z
-  [250, 3.0, -500], [266, 3.2, -300], [236, 4.5, -100], [263, 3.4, 100], [240, 3.2, 300], [186, 4.2, 455], [60, 6.5, 535], [-90, 8.5, 498], [-172, 10.5, 380],
-  [-130, 13, 240], [-190, 16, 100], [-282, 15, -30], [-262, 12, -190], [-132, 10, -285], [-90, 8, -405], [0, 6, -540], [135, 4, -592],
+const CONTROL = [ // x, height, z. Up the coast, through the town, over the hills and back down to the sea.
+  [250, 3.0, -640], [268, 3.2, -440], [240, 4.2, -250], [262, 3.6, -60], [234, 4.4, 120], [256, 3.6, 300], [228, 3.4, 470], [160, 4.6, 600],
+  [40, 7, 668], [-100, 9, 640], [-190, 11.5, 530], [-168, 15, 400], [-240, 20, 300], [-360, 27, 335], [-465, 34, 270], [-455, 41, 155], [-345, 46, 110],
+  [-235, 50, 75], [-225, 49, -20], [-320, 46, -65], [-440, 43, -105], [-520, 38, -215], [-455, 31, -335], [-330, 25, -350], [-235, 20, -285], [-135, 15, -330],
+  [-130, 12, -455], [-215, 10, -560], [-160, 8, -690], [0, 5.5, -760], [150, 4, -750],
 ];
 
 const crv = new THREE.CatmullRomCurve3(CONTROL.map((p) => new THREE.Vector3(...p)), true, 'centripetal');
@@ -51,9 +53,15 @@ export function nearest(x, z, hint = null, reach = 3) {
   return bi < 0 ? null : project(bi, x, z);
 }
 
-const townA = nearest(165, 480).s, townB = nearest(-172, 372).s;
+const townA = nearest(135, 625).s, townB = nearest(-182, 445).s;
 export const TOWN = [townA, townB];
 export const inTown = (s, pad = 0) => { s = mod(s, LENGTH); return s > townA - pad && s < townB + pad; };
+// Named stretches of road: [from, to]. The bridge crosses a ravine; the gallery is a roof on columns, open to the sea.
+const stretch = (a, b) => [nearest(...a).s, nearest(...b).s];
+export const START = 60;
+export const SPOT = { festival: [20, 330], gallery: stretch([250, 30], [240, 165]), beach: stretch([250, 340], [205, 540]), bridge: stretch([-335, -70], [-445, -107]), climb: stretch([-168, 400], [-225, -20]), descent: stretch([-520, -215], [-215, -560]) };
+export const inSpot = (k, s, pad = 0) => { s = mod(s, LENGTH); return s > SPOT[k][0] - pad && s < SPOT[k][1] + pad; };
+export const onBridge = (s) => { s = mod(s, LENGTH); return smooth(SPOT.bridge[0] - 4, SPOT.bridge[0] + 8, s) * smooth(SPOT.bridge[1] + 4, SPOT.bridge[1] - 8, s); };
 export const camber = (d) => .06 * (1 - (Math.min(Math.abs(d), 6) / 6) ** 2);
 
 // A strip that follows the road. profile: [[lateral, height], ...]; uv = (distance, lateral).
