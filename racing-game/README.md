@@ -1,6 +1,6 @@
 # Coast Run
 
-A Three.js racing game on a 2.8 km coast road: two laps against four rivals, or a free drive. Everything (car, road, scenery, textures, sound) is made in code; there are no model or image files.
+A Three.js racing game on a 4.4 km coast road: two laps against four rivals, or a free drive. Everything (car, road, scenery, textures, sound) is made in code; there are no model or image files.
 
 ## Run it
 
@@ -18,14 +18,17 @@ Then open <http://localhost:8765>. `studio.html?view=front` shows the car alone 
 | --- | --- |
 | W A S D or arrows | Drive |
 | Space | Handbrake |
-| C | Camera: far, near, bonnet |
+| C | Camera: chase, close, cockpit, bonnet |
 | R | Back to the road |
-| N / V | Night / rain |
+| Shift or E | Nitro (drift, overtake or follow a rival closely to fill it) |
+| Mouse | Look around; click to lock the pointer |
+| Q | Look back |
+| N / V | Time of day (sunset, night, day) / rain |
 | G / B | Colour grade / motion blur on and off |
 | T | Picture settings: a slider for each grade value, bloom, blur, shafts, resolution |
 | P | Photo mode (drag to orbit, scroll to zoom, H hides the hint) |
 | F | Cost of each pass in ms |
-| M / Esc | Mute / menu |
+| M / Esc | Mute / pause |
 
 Gamepads work, and touch screens get on-screen buttons.
 
@@ -36,9 +39,12 @@ Gamepads work, and touch screens get on-screen buttons.
 | `js/car.js` | The car: one curved shell, cut panel gaps, vents, lamps, wheels, paint |
 | `js/track.js` | The road's path, its surface and the wet reflections |
 | `js/world.js` | Terrain, sea, cliffs, trees, houses, the town, signs and lamps |
-| `js/light.js` | Sunset, night and rain; soft shadows; the nearest signs and lamps as real lights |
+| `js/scenery.js` | Festival stands, pier, viaduct, sea gallery, lighthouse, boats, boards, palms |
+| `js/cockpit.js` | The cabin: wheel, dash screen and live mirror |
+| `js/fx.js` | Nitro flames and trails, smoke, dust, sparks, skid marks, rain |
+| `js/light.js` | Sunset, night, day and rain; soft shadows; the nearest signs and lamps as real lights |
 | `js/post.js` | Every pass from the shadow map to the grade, and their timing |
-| `js/drive.js` | Car physics, rivals, collisions, chase camera |
+| `js/drive.js` | Car physics, rivals, collisions, cameras and mouse look |
 | `js/main.js` | Start-up, race rules, frame loop |
 
 ## Cost of each pass
