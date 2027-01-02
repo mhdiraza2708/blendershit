@@ -8,6 +8,8 @@ export const assets = { trees: {}, leaf: null, far: null, farN: null };
 Object.assign(shared, { uAlb: { value: null }, uNrh: { value: null }, uMean: { value: [] } });
 
 const get = async (path, kind) => { const r = await fetch(new URL(path, base)); if (!r.ok) throw new Error(`${path}: ${r.status}`); return r[kind](); };
+// The meshes travel as text, because some hosts won't serve an unknown binary file to every visitor
+function unpack({ base64 }) { const t = atob(base64), b = new Uint8Array(t.length); for (let i = 0; i < t.length; i++) b[i] = t.charCodeAt(i); return b.buffer; }
 async function picture(path) { const b = await get(path, 'blob'); if (self.createImageBitmap) { try { return await createImageBitmap(b, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }); } catch { /* fall through to an image tag */ } }
   const i = new Image(); i.src = URL.createObjectURL(b); await i.decode(); return i; }
 function texture(img, srgb) { const t = new THREE.Texture(img); t.flipY = false; if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; t.needsUpdate = true; return t; }
@@ -18,7 +20,7 @@ export async function loadAssets(small, onStep = () => {}) {
   const alb = stack(true), nrh = stack(false), cv = document.createElement('canvas'), g = (cv.width = cv.height = size, cv.getContext('2d', { willReadFrequently: true }));
   const layer = async (tex, path, i) => { const img = await picture(path); g.drawImage(img, 0, 0, size, size); tex.image.data.set(g.getImageData(0, 0, size, size).data, i * size * size * 4); img.close?.(); step(); };
   const jobs = meta.layers.flatMap((l, i) => [layer(alb, `ground/${l.name}.jpg`, i), layer(nrh, `ground/${l.name}_n.jpg`, i)]);
-  const [leaf, far, farN, bin] = await Promise.all([picture('trees/leaves.webp').then(step), picture('trees/far.webp').then(step), picture('trees/far_n.webp').then(step), get('trees/trees.bin', 'arrayBuffer').then(step), ...jobs]);
+  const [leaf, far, farN, bin] = await Promise.all([picture('trees/leaves.webp').then(step), picture('trees/far.webp').then(step), picture('trees/far_n.webp').then(step), get('trees/trees.json', 'json').then(unpack).then(step), ...jobs]);
   alb.needsUpdate = nrh.needsUpdate = true; shared.uAlb.value = alb; shared.uNrh.value = nrh; shared.uMean.value = meta.layers.map((l) => new THREE.Vector3(...l.mean));
   assets.leaf = texture(leaf, true); assets.far = texture(far, true); assets.farN = texture(farN, false);
   const geo = (m, leaf) => { // unpack: positions on a 16-bit grid, normals and shade in bytes
