@@ -8,7 +8,7 @@ A Three.js racing game on three roads: pick a road and one of four cars, then tw
 | Alpine Pass | 4.0 km | Frozen lake, chalet village, hairpins, summit tunnel, cable car. Rain falls as snow |
 | Red Canyon | 3.7 km | Long straights, motel strip, a canyon with a stone arch over the road |
 
-Cars, roads, buildings and sound are made in code. Ground surfaces are photo scans and the trees are real branch-and-leaf models; [CREDITS.md](CREDITS.md) lists where they come from.
+Cars, roads, buildings and sound are made in code. Ground surfaces are photo scans and the trees are real branch-and-leaf models, and the crowd is twelve MakeHuman people; [CREDITS.md](CREDITS.md) lists where they come from.
 
 ## Run it
 
@@ -53,6 +53,7 @@ PS5 and other standard controllers work (the menu lists the buttons), and touch 
 | `js/track.js` | The road's path, its surface and the wet reflections |
 | `js/maps.js` | The three roads as data: path, zones, colours, names |
 | `js/assets.js` | Loads the ground scans and tree models |
+| `js/people.js` | The crowd: loads the twelve people, works out their poses, and places them at three levels of detail |
 | `js/ground.js` | Land and mountains, and the material that blends the ground scans |
 | `js/scatter.js` | Places trees, bushes, grass and rocks at three levels of detail |
 | `js/alpine.js`, `js/desert.js` | Everything that only exists on those two roads |

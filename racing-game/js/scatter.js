@@ -79,13 +79,13 @@ export function createScatter(root, hide, { nearTo = 42, midTo = 130 } = {}) {
     const v = Math.floor(r() * 4), k = kind('rock-' + v, () => { const g = sets['rock' + v] ??= [7, 2].map((d) => { const o = rockGeometry(11 + v * 7, d); o.userData.keep = true; return o; }); return { near: [[g[0], mats.rock]], mid: [[g[1], mats.rock]], nearTo: 20, midFrom: 20, midTo: 210, shadow: 60 }; });
     M4.compose(new V3(x, y + size * (.5 - sink), z), Q.setFromEuler(E.set((r() - .5) * .5, r() * PI * 2, (r() - .5) * .5)), new V3(size * (.8 + r() * .5), size * (.7 + r() * .5), size * (.8 + r() * .5))); k.m.push(...M4.elements); k.p.push(x, z, size); api.count++;
   }
-  // Anything else that comes in two levels of detail: near and mid are lists of [geometry, material].
+  // Anything else that comes in two levels of detail: near and mid are lists of [geometry, material, material for its shadow].
   function thing(key, make, x, y, z, yaw = 0, s = 1, sy = s, tint = null) { const k = kind(key, make); M4.compose(new V3(x, y, z), Q.setFromAxisAngle(UP, yaw), new V3(s, sy, s)); k.m.push(...M4.elements); k.p.push(x, z, 1); if (k.tint) k.c.push(...(tint ?? [1, 1, 1])); api.count++; }
 
   function finish() {
     for (const k of kinds.values()) { k.m = new Float32Array(k.m); k.p = new Float32Array(k.p); k.c = k.tint ? new Float32Array(k.c) : null; const n = k.p.length / 3; k.n = n;
       const make = (parts, cap, name) => { const buf = new THREE.InstancedBufferAttribute(new Float32Array(cap * 16), 16).setUsage(THREE.DynamicDrawUsage), col = k.tint ? new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3).setUsage(THREE.DynamicDrawUsage) : null;
-        return { buf, col, cap, n: 0, sh: 0, list: parts.map(([g, m], i) => { const o = new THREE.InstancedMesh(g, m, 1); o.instanceMatrix = buf; if (col && (i === 0 || k.tintAll)) o.instanceColor = col; o.count = 0; o.frustumCulled = false; o.castShadow = o.receiveShadow = true; o.name = name; o.boundingSphere = new THREE.Sphere(new V3(), 1e5); root.add(o); hide.cube.push(o); return o; }) }; };
+        return { buf, col, cap, n: 0, sh: 0, list: parts.map(([g, m, depth], i) => { const o = new THREE.InstancedMesh(g, m, 1); if (depth) o.customDepthMaterial = depth; o.instanceMatrix = buf; if (col && (i === 0 || k.tintAll)) o.instanceColor = col; o.count = 0; o.frustumCulled = false; o.castShadow = o.receiveShadow = true; o.name = name; o.boundingSphere = new THREE.Sphere(new V3(), 1e5); root.add(o); hide.cube.push(o); return o; }) }; };
       k.N = make(k.near, Math.min(n, k.cap ?? 220), 'near'); k.M = make(k.mid, Math.min(n, 900), 'mid'); for (const L of [k.N, k.M]) for (const o of L.list) { let was = 0; o.onBeforeShadow = () => { was = o.count; o.count = L.sh; }; o.onAfterShadow = () => { o.count = was; }; } }
     if (far.length) {
       const g = new THREE.InstancedBufferGeometry(), A = new Float32Array(far.length * 4), B = new Float32Array(far.length * 4), T = new Float32Array(far.length * 3); far.forEach((f, i) => { A.set(f.slice(0, 4), i * 4); B.set([f[4], f[5], f[6], 0], i * 4); T.set(f.slice(7), i * 3); });

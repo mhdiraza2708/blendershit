@@ -1,5 +1,6 @@
 // Files the worlds are built from: scanned ground and bark, and trees at three levels of detail.
 import * as THREE from 'three';
+import { loadPeople } from './people.js';
 import { shared } from './util.js';
 
 const base = new URL('../assets/', import.meta.url);
@@ -14,13 +15,15 @@ async function picture(path) { const b = await get(path, 'blob'); if (self.creat
   const i = new Image(); i.src = URL.createObjectURL(b); await i.decode(); return i; }
 function texture(img, srgb) { const t = new THREE.Texture(img); t.flipY = false; if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; t.needsUpdate = true; return t; }
 
+export const io = { get, unpack, picture, texture };
+
 export async function loadAssets(small, onStep = () => {}) {
-  let done = 0; const size = small ? 512 : 1024, meta = await get('kit.json', 'json'), n = meta.layers.length, total = n * 2 + 4, step = (v) => { onStep(++done / total); return v; };
+  let done = 0; const size = small ? 512 : 1024, meta = await get('kit.json', 'json'), n = meta.layers.length, total = n * 2 + 5, step = (v) => { onStep(++done / total); return v; };
   const stack = (srgb) => { const t = new THREE.DataArrayTexture(new Uint8Array(size * size * 4 * n), size, size, n); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.generateMipmaps = true; t.anisotropy = small ? 4 : 8; if (srgb) t.colorSpace = THREE.SRGBColorSpace; return t; };
   const alb = stack(true), nrh = stack(false), cv = document.createElement('canvas'), g = (cv.width = cv.height = size, cv.getContext('2d', { willReadFrequently: true }));
   const layer = async (tex, path, i) => { const img = await picture(path); g.drawImage(img, 0, 0, size, size); tex.image.data.set(g.getImageData(0, 0, size, size).data, i * size * size * 4); img.close?.(); step(); };
   const jobs = meta.layers.flatMap((l, i) => [layer(alb, `ground/${l.name}.jpg`, i), layer(nrh, `ground/${l.name}_n.jpg`, i)]);
-  const [leaf, far, farN, bin] = await Promise.all([picture('trees/leaves.webp').then(step), picture('trees/far.webp').then(step), picture('trees/far_n.webp').then(step), get('trees/trees.json', 'json').then(unpack).then(step), ...jobs]);
+  const [leaf, far, farN, bin] = await Promise.all([picture('trees/leaves.webp').then(step), picture('trees/far.webp').then(step), picture('trees/far_n.webp').then(step), get('trees/trees.json', 'json').then(unpack).then(step), loadPeople(io, small).then(step), ...jobs]);
   alb.needsUpdate = nrh.needsUpdate = true; shared.uAlb.value = alb; shared.uNrh.value = nrh; shared.uMean.value = meta.layers.map((l) => new THREE.Vector3(...l.mean));
   assets.leaf = texture(leaf, true); assets.far = texture(far, true); assets.farN = texture(farN, false);
   const geo = (m, leaf) => { // unpack: positions on a 16-bit grid, normals and shade in bytes

@@ -4,10 +4,11 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { assets, GLSL_SCAN, LAYER } from './assets.js';
-import { clamp, GLSL_NMAP, GLSL_NOISE, lerp, patch, rng, shared, smooth } from './util.js';
+import { clamp, GLSL_NMAP, lerp, patch, rng, shared, smooth } from './util.js';
 import { at, inSpot, inTown, LENGTH, nearest, ribbon, SPOT, START, TOWN } from './track.js';
 import { canvasTex, foliage, mats, plain } from './world.js';
 import { coastX, groundHeight } from './ground.js';
+import { seat } from './people.js';
 
 const PI = Math.PI, V3 = THREE.Vector3, UP = new V3(0, 1, 0);
 export const M = (x, y, z, ry = 0, s = 1, sy = s) => new THREE.Matrix4().compose(new V3(x, y, z), new THREE.Quaternion().setFromAxisAngle(UP, ry), new V3(s, sy, s));
@@ -26,18 +27,6 @@ export class Bins {
 export const box = (w, h, d, x = 0, y = 0, z = 0) => new THREE.BoxGeometry(w, h, d).translate(x, y, z), rbox = (w, h, d, r, x = 0, y = 0, z = 0) => new RoundedBoxGeometry(w, h, d, 2, r).translate(x, y, z);
 export const cyl = (a, b, h, n = 12, x = 0, y = 0, z = 0) => new THREE.CylinderGeometry(a, b, h, n).translate(x, y, z);
 export const tube = (pts, r, n = 16, k = 8) => new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts.map((p) => new V3(...p))), n, r, k);
-
-function peopleTexture() { // eight people, front on; the second row has their arms up
-  const r = rng(404), skin = ['#e8b894', '#c98d63', '#8a5a3c', '#f0c9a8', '#5f3d28'], tops = ['#d8343a', '#f2c230', '#2f7fd6', '#f5f2ea', '#1f9d6b', '#ef7d2f', '#8a3fc2', '#222831'], legs = ['#27324a', '#3a3a3c', '#6b5a43', '#1c2230', '#8b96a6'];
-  return canvasTex(1024, 512, (g) => {
-    for (let i = 0; i < 16; i++) { const x = (i % 8) * 128 + 64, y = Math.floor(i / 8) * 256, s = skin[Math.floor(r() * 5)], up = i >= 8, top = tops[i % 8]; g.save(); g.translate(x, y + 6); g.lineCap = 'round'; g.lineJoin = 'round';
-      const L = legs[Math.floor(r() * 5)]; g.strokeStyle = L; g.lineWidth = 19; g.beginPath(); g.moveTo(-10, 150); g.lineTo(-13, 232); g.moveTo(10, 150); g.lineTo(14, 232); g.stroke(); g.fillStyle = '#16181c'; g.fillRect(-25, 234, 22, 12); g.fillRect(5, 234, 22, 12);
-      g.strokeStyle = s; g.lineWidth = 11; g.beginPath(); if (up) { g.moveTo(-25, 78); g.lineTo(-42, 44); g.lineTo(-34, 6); g.moveTo(25, 78); g.lineTo(40, 40); g.lineTo(38, 2); } else { g.moveTo(-26, 80); g.lineTo(-35, 118); g.lineTo(-26, 150); g.moveTo(26, 80); g.lineTo(36, 116); g.lineTo(18, 138); } g.stroke();
-      g.fillStyle = top; g.beginPath(); g.roundRect(-29, 66, 58, 92, 16); g.fill(); g.strokeStyle = top; g.lineWidth = 17; g.beginPath(); g.moveTo(-22, 76); g.lineTo(up ? -37 : -32, up ? 56 : 100); g.moveTo(22, 76); g.lineTo(up ? 35 : 33, up ? 54 : 100); g.stroke();
-      const sh = g.createLinearGradient(-30, 0, 30, 0); sh.addColorStop(0, 'rgba(0,0,0,.34)'); sh.addColorStop(.5, 'rgba(0,0,0,0)'); sh.addColorStop(1, 'rgba(0,0,0,.22)'); g.fillStyle = sh; g.beginPath(); g.roundRect(-29, 66, 58, 92, 16); g.fill();
-      g.fillStyle = s; g.fillRect(-7, 52, 14, 18); g.beginPath(); g.ellipse(0, 38, 16, 20, 0, 0, 7); g.fill(); g.fillStyle = ['#2a1a10', '#111', '#7a5230', '#c9a15a', '#3a2a22'][Math.floor(r() * 5)]; g.beginPath(); g.ellipse(0, 29, 18, 16, 0, PI, 0); g.fill(); if (r() < .4) { g.fillRect(-19, 26, 9, 30); g.fillRect(10, 26, 9, 30); } g.restore(); }
-  });
-}
 
 // ---- Materials for props. Made the first time they are needed, then shared by every map. --------------------
 const made = {}, once = (k, f) => made[k] ??= f();
@@ -72,32 +61,12 @@ const BINS = { tent: cloth, beach: cloth, cloth, metal, gloss, '@wood': () => sc
   snow: () => once('snow', () => plain({ vertexColors: true, roughness: .8 }, 'prop')),
   strip: () => once('strip', () => plain({ color: 0, vertexColors: true }, 'strip', (sh) => { sh.fragmentShader = sh.fragmentShader.replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += vColor * vec3(1., .80, .52) * 7.;'); })), // lamps that are always on
   window: () => once('window', () => plain({ vertexColors: true, roughness: .07 }, 'window', (sh) => { sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uLit;').replace('#include <color_fragment>', 'diffuseColor.rgb = vec3(.018, .022, .027);').replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += pow(vColor, vec3(.72)) * vec3(1., .86, .66) * uLit * .55;'); })) };
-const CHEER = { value: 1 };
 export const FL = ['#1558b0', '#f6c324', '#e23a34', '#ffffff', '#0b7f51'];
 // Everything a map's builder collects before it becomes meshes: coloured solids, people and flags.
 export function sceneKit(k) {
   const B = new Bins(), crowd = [], poles = [], flags = [];
-  return Object.assign(k, { B, Bins, propMat: prop, glossMat: gloss, anim: [], crowd, poles, flags, person: (x, y, z) => crowd.push([x, y, z]), flag: (x, y, z, ry, c, s = 1) => { flags.push([M(x, y, z, ry, s), c]); } });
+  return Object.assign(k, { B, Bins, propMat: prop, glossMat: gloss, anim: [], crowd, poles, flags, person: (x, y, z, calm = true) => crowd.push([x, y, z, calm]), flag: (x, y, z, ry, c, s = 1) => { flags.push([M(x, y, z, ry, s), c]); } });
 }
-
-// ---- Spectators in three dimensions, for the ones close by. The far ones are cards (see createScenery). ----------------
-const TOPS = ['#d8343a', '#f2c230', '#2f7fd6', '#f5f2ea', '#1f9d6b', '#ef7d2f', '#8a3fc2', '#222831'];
-function figureGeometry(v) { // v & 1: arms up; v & 2: longer hair and a slighter build
-  const q = rng(60 + v), B = new Bins(), skin = [0xd9a684, 0x8a5a3c, 0xc08a62, 0xe0b594][v], leg = [0x27324a, 0x6b5a43, 0x1c2230, 0x3a3a3c][v], hair = [0x2a1a10, 0x111111, 0x7a5230, 0x3a2a22][v], up = v & 1, slim = v & 2 ? .88 : 1;
-  const limb = (a, b, r0, r1, c, k = 8) => { const A = new V3(...a), D = new V3(...b), L = A.distanceTo(D), g = new THREE.CapsuleGeometry(1, 1, 4, k), p = g.attributes.position; for (let i = 0; i < p.count; i++) { const y = p.getY(i), t = clamp((y + .5)), e = lerp(r0, r1, t); p.setXYZ(i, p.getX(i) * e, t * L + (y > .5 ? (y - .5) * r1 : y < -.5 ? (y + .5) * r0 : 0), p.getZ(i) * e); } g.computeVertexNormals(); B.add('p', g, c, new THREE.Matrix4().compose(A, new THREE.Quaternion().setFromUnitVectors(UP, D.clone().sub(A).normalize()), new V3(1, 1, 1))); };
-  const ball = (x, y, z, a, b, c, col, w = 14, h = 10) => B.add('p', new THREE.SphereGeometry(1, w, h).scale(a, b, c).translate(x, y, z), col), W = 0xffffff;
-  for (const sx of [-1, 1]) { limb([sx * .095, .92, 0], [sx * .115, .50, .02], .085 * slim, .062, leg); limb([sx * .115, .50, .02], [sx * .125, .09, -.01], .060, .044, leg); B.add('p', rbox(.095, .075, .27, .03, sx * .13, .038, .045), 0x16181c);
-    const E = up ? [sx * .36, 1.66, .06] : [sx * .27, 1.12, -.02], H = up ? [sx * .30, 1.93, .10] : [sx * (.20 + q() * .1), .90, .12]; limb([sx * .185 * slim, 1.385, 0], E, .056, .046, W); limb(E, H, .040, .031, skin); ball(...H, .042, .058, .03, skin, 8, 6); }
-  const tor = new THREE.LatheGeometry([[.001, .84], [.145, .86], [.158, .94], [.140, 1.08], [.158, 1.22], [.178, 1.34], [.135, 1.43], [.055, 1.47], [.001, 1.48]].map(([x, y]) => new THREE.Vector2(x * slim, y)), 18).scale(1.14, 1, .68); tor.computeVertexNormals(); B.add('p', tor, (x, y) => C(y < .9 ? leg : W)); limb([0, 1.44, 0], [0, 1.55, .01], .050, .046, skin);
-  ball(0, 1.645, .012, .078, .108, .092, skin, 16, 12); ball(0, 1.675, -.012, .086, .096, .098, hair, 14, 10); if (v & 2) ball(0, 1.58, -.055, .078, .13, .052, hair); ball(0, 1.635, .104, .014, .022, .016, skin, 6, 5);
-  const g = B.take('p'), c = g.attributes.color, sh = new Float32Array(c.count); for (let i = 0; i < c.count; i++) sh[i] = c.getX(i) > .99 && c.getY(i) > .99 ? 1 : 0; g.setAttribute('aShirt', new THREE.BufferAttribute(sh, 1)); g.userData.keep = true; return g;
-}
-const figureMat = () => once('figure', () => plain({ vertexColors: true, roughness: .8 }, 'figure', (sh) => { sh.uniforms.uCheer = CHEER;
-  sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float aShirt; uniform float uTime, uCheer;').replace('#include <color_vertex>', 'vColor = mix(color, instanceColor.rgb, aShirt);')
-    .replace('#include <begin_vertex>', 'vec3 transformed = position; float who = fract(dot(instanceMatrix[3].xz, vec2(1.37, 2.11))); transformed.y += max(0., sin(uTime * (5. + 3. * who) + who * 40.)) * .10 * uCheer; transformed.xz += sin(uTime * 2.3 + who * 30.) * .03 * position.y * position.y * vec2(1., .4) * .5;'); }));
-const tc = new THREE.Color();
-function figure(scatter, [x, y, z], w, r) { const v = Math.floor(r() * 4), n = nearest(x, z), f = n ? at(n.s, 0, {}) : { x: 0, z: 0 }; tc.set(TOPS[w]); const t = .8 + r() * .3;
-  scatter.thing('man' + v, () => { const g = once('man' + v, () => figureGeometry(v)), m = figureMat(); return { near: [[g, m]], mid: [], nearTo: 26, midFrom: 26, midTo: 26, shadow: 26, tint: true, cap: 420 }; }, x, y, z, Math.atan2(f.x - x, f.z - z) + (r() - .5) * .8, .95 + r() * .1, .93 + r() * .14, [tc.r * t, tc.g * t, tc.b * t]); }
 
 // ---- A date palm, leaf by leaf ------------------------------------------------------------------------------------------------
 function palmFronds(v) {
@@ -116,7 +85,7 @@ const frondMaterial = () => once('frond', () => plain({ vertexColors: true, side
 }));
 
 export function createScenery(k) {
-  const { map, scene, add, instanced, sectors, lights, hide, lampGlow, signMats, fields, r, stone, scatter, B, anim, crowd, poles, flags, person, flag } = k, far = (m, d) => { sectors.push([m, d]); return m; }, noGlass = (m) => { hide.cube.push(m); return m; }, coast = map.id === 'coast', cheer = CHEER;
+  const { map, scene, add, instanced, sectors, lights, hide, lampGlow, signMats, fields, r, stone, scatter, B, anim, crowd, poles, flags, person, flag } = k, far = (m, d) => { sectors.push([m, d]); return m; }, noGlass = (m) => { hide.cube.push(m); return m; }, coast = map.id === 'coast';
 
   // ---- Sea gallery: a roof on columns cut into the slope, so the low sun comes through in bars --------------------
   if (SPOT.gallery) {
@@ -146,7 +115,7 @@ export function createScenery(k) {
   {
     const [a, b] = SPOT.festival;
     for (const s0 of [START + 14, START + 62]) { // grandstands
-      const f = at(s0 + 20, 13.5), m = M(f.x, f.y - .3, f.z, f.h), W = 40; for (let i = 0; i < 9; i++) { B.add('fest', box(1.0, .5 + i * .52, W, -i * 1.0 - .5, (.5 + i * .52) / 2, 0), i % 2 ? 0x8f9499 : 0x9ca1a6, m); for (let z = -W / 2 + .5; z < W / 2; z += .62) if (r() < .78) { const p = new V3(-i * 1.0 - .55, .5 + i * .52, z + (r() - .5) * .2).applyMatrix4(m); person(p.x, p.y, p.z); } }
+      const f = at(s0 + 20, 13.5), m = M(f.x, f.y - .3, f.z, f.h), W = 40; for (let i = 0; i < 9; i++) { B.add('fest', box(1.0, .5 + i * .52, W, -i * 1.0 - .5, (.5 + i * .52) / 2, 0), i % 2 ? 0x8f9499 : 0x9ca1a6, m); for (let z = -W / 2 + .5; z < W / 2; z += .62) if (r() < .78) { const p = new V3(-i * 1.0 - .55, .5 + i * .52, z + (r() - .5) * .2).applyMatrix4(m); person(p.x, p.y, p.z, false); } }
       for (let z = -W / 2; z <= W / 2; z += 8) { B.add('fest', box(.18, 9.2, .18, -9.4, 4.6, z), 0x2a2f36, m); B.add('fest', tube([[-9.4, 9.1, z], [-4, 9.9, z], [1.6, 9.2, z]], .09, 8, 6), 0x2a2f36, m); }
       const roof = new THREE.PlaneGeometry(12, W + 2, 10, 20).rotateX(-PI / 2); const p = roof.attributes.position; for (let i = 0; i < p.count; i++) p.setY(i, 9.3 + .75 * Math.cos(p.getX(i) / 6 * 1.4) + .12 * Math.cos(p.getZ(i) * PI / 4)); roof.computeVertexNormals(); roof.translate(-4, 0, 0); B.add('tent', roof, (x, y, z) => (Math.floor((z + 100) / 4) % 2 ? C(0xf4f1ea) : C(0x1558b0)), m);
       B.add('fest', box(.1, 1.0, W, .6, .8, 0), 0x1558b0, m);
@@ -156,7 +125,7 @@ export function createScenery(k) {
       B.add('tent', g, (x, y, z) => (Math.floor((Math.atan2(z, x) + PI) / (PI / 6) + 1e-3) % 2 ? c : w), m); B.add('tent', new THREE.CylinderGeometry(R0 * 1.18, R0 * 1.18, .5, 24, 1, true).translate(0, 2.66, 0), (x, y, z) => (Math.floor((Math.atan2(z, x) + PI) / (PI / 6) + 1e-3) % 2 ? c : w), m);
       for (let i = 0; i < 8; i++) { const t = i / 8 * PI * 2; B.add('fest', cyl(.06, .06, 2.9, 8, Math.cos(t) * R0, 1.45, Math.sin(t) * R0), 0xd9d9d6, m); } B.add('fest', rbox(3.2, 1.05, 1.1, .08, 0, .52, 1), 0xefe9dc, m); for (let i = 0; i < 9; i++) { const t = r() * 6.28, q = new V3(Math.cos(t) * (2 + r() * 4), 0, Math.sin(t) * (2 + r() * 4)).applyMatrix4(m); if (nearest(q.x, q.z).dist > 10.5) person(q.x, groundHeight(q.x, q.z), q.z); } flag(f.x, f.y + 5.6, f.z, f.h, FL[Math.floor(r() * 5)], .7); }
     for (let s = a; s < b; s += 9) for (const d of [10.4, -8.2]) { const f = at(s, d), y = groundHeight(f.x, f.z); poles.push(M(f.x, y, f.z, 0)); flag(f.x, y + 2.2, f.z, f.h + PI / 2, FL[Math.floor(s / 9) % 5]); }
-    for (let s = a; s < b; s += .8) if (r() < .55) { const f = at(s, 10 + r() * 2.4); if (s > START + 12 && s < START + 104 && r() < .7) continue; person(f.x, groundHeight(f.x, f.z), f.z); }
+    for (let s = a; s < b; s += .8) if (r() < .55) { const f = at(s, 10 + r() * 2.4); if (s > START + 12 && s < START + 104 && r() < .7) continue; person(f.x, groundHeight(f.x, f.z), f.z, false); }
     for (const s of [150, 262]) { // light and sound towers
       const f = at(s, 12.5), m = M(f.x, f.y - .3, f.z, f.h); for (const [x, z] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) B.add('fest', box(.12, 10, .12, x, 5, z), 0x30353c, m); for (let y = 0; y < 10; y += 2) for (const [A, D] of [[[-1, -1], [1, -1]], [[1, -1], [1, 1]], [[1, 1], [-1, 1]], [[-1, 1], [-1, -1]]]) B.add('fest', tube([[A[0], y, A[1]], [D[0], y + 2, D[1]]], .045, 1, 5), 0x30353c, m);
       for (let i = 0; i < 4; i++) B.add('fest', rbox(1.5, .95, 1.0, .05, 0, 5.4 + i * 1.02, -1.3), 0x15171b, m); for (let i = 0; i < 4; i++) B.add('glow', rbox(.5, .5, .12, .05, -.75 + i * .5, 10.2, -1.05), 0xffffff, m); }
@@ -257,8 +226,8 @@ export function createScenery(k) {
   // ---- Town life: café tables, awnings, parked scooters -----------------------------------------------------------------------------------
   if (coast) for (let s = TOWN[0] + 14; s < TOWN[1] - 10; s += 5.5) for (const sd of [1, -1]) { if (r() < .45) { const f = at(s, sd * 9.5); if (r() < .7) person(f.x, f.y + .17, f.z); continue; } const f = at(s, sd * 9.15), m = M(f.x, f.y + .17, f.z, f.h + (sd > 0 ? PI / 2 : -PI / 2)), c = C(FL[Math.floor(r() * 5)]), w = C(0xf7f3ea);
     if (r() < .55) { const g = new THREE.BoxGeometry(4.2, .06, 1.7, 10, 1, 1).rotateX(.32).translate(0, 2.95, -.25); B.add('town', g, (x) => (Math.floor(x / .42 + 50.01) % 2 ? c : w), m); B.add('town', box(4.2, .28, .04, 0, 2.58, .56), (x) => (Math.floor(x / .42 + 50.01) % 2 ? c : w), m); }
-    for (const x of [-1.1, 1.1]) { B.add('town', cyl(.36, .36, .04, 14, x, .74, 0), 0xe9e4d8, m); B.add('town', cyl(.03, .03, .74, 6, x, .37, 0), 0x2a2f36, m); B.add('town', cyl(.2, .22, .03, 10, x, .02, 0), 0x2a2f36, m); for (const z of [-.55, .55]) { B.add('town', box(.4, .05, .4, x, .46, z), 0x9a6a40, m); B.add('town', box(.4, .5, .04, x, .72, z * 1.34), 0x9a6a40, m); for (const q of [-.17, .17]) for (const e of [-.17, .17]) B.add('town', box(.03, .46, .03, x + q, .23, z + e), 0x2a2f36, m); } if (r() < .5) { const p = new V3(x, 0, .5).applyMatrix4(m); person(p.x, p.y, p.z); } } }
-  for (const s0 of hot) for (let i = 0; i < 46; i++) { const k0 = Math.sign(at(s0).k), f = at(s0 + (r() - .5) * 52, k0 > 0 ? 10 + r() * 3.4 : -(8.9 + r() * 3)), y = groundHeight(f.x, f.z); if (Math.abs(y - f.y) < 1.6) person(f.x, y, f.z); }
+    for (const x of [-1.1, 1.1]) { B.add('town', cyl(.36, .36, .04, 14, x, .74, 0), 0xe9e4d8, m); B.add('town', cyl(.03, .03, .74, 6, x, .37, 0), 0x2a2f36, m); B.add('town', cyl(.2, .22, .03, 10, x, .02, 0), 0x2a2f36, m); for (const z of [-.55, .55]) { B.add('town', box(.4, .05, .4, x, .46, z), 0x9a6a40, m); B.add('town', box(.4, .5, .04, x, .72, z * 1.34), 0x9a6a40, m); for (const q of [-.17, .17]) for (const e of [-.17, .17]) B.add('town', box(.03, .46, .03, x + q, .23, z + e), 0x2a2f36, m); } if (r() < .5) { const p = new V3(x * .12, 0, x * .45).applyMatrix4(m); person(p.x, p.y, p.z); } } }
+  for (const s0 of hot) for (let i = 0; i < 46; i++) { const k0 = Math.sign(at(s0).k), f = at(s0 + (r() - .5) * 52, k0 > 0 ? 10 + r() * 3.4 : -(8.9 + r() * 3)), y = groundHeight(f.x, f.z); if (Math.abs(y - f.y) < 1.6) person(f.x, y, f.z, false); }
 
   // ---- Bins to meshes --------------------------------------------------------------------------------------------------------------------------
   // One mesh per material and patch of ground, so what is behind the camera or too small to see is never drawn.
@@ -266,12 +235,10 @@ export function createScenery(k) {
     for (const g of list) { g.computeBoundingBox(); const b = g.boundingBox, w = Math.max(b.max.x - b.min.x, b.max.y - b.min.y, b.max.z - b.min.z), big = w > 3.2 ? 1 : 0, c = big ? 320 : 150, id = `${big},${Math.floor((b.min.x + b.max.x) / 2 / c)},${Math.floor((b.min.z + b.max.z) / 2 / c)}`; if (!cells.has(id)) cells.set(id, []); cells.get(id).push(g); }
     for (const [id, gs] of cells) far(add(mergeGeometries(gs), mat, { cast: bin !== 'signs' && bin !== 'glow', name: bin }), id[0] === '1' ? 2600 : bin === 'glow' || bin === 'strip' ? 700 : 400); }
 
-  // Crowd mesh.
+  // The crowd, in groups of 120 m. Everyone looks at the road, more or less.
   {
-    const mat = once('crowd', () => { const tex = peopleTexture(); tex.userData = { keep: true }; return patch(new THREE.MeshStandardMaterial({ map: tex, alphaTest: .5, alphaToCoverage: true, roughness: .9, side: THREE.DoubleSide }), 'crowd', (sh) => { sh.uniforms.uCheer = cheer; sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 aWho; uniform float uTime, uCheer; uniform vec3 uEye;').replace('#include <uv_vertex>', '#include <uv_vertex>\nvMapUv = vec2((uv.x + aWho.x) / 8., (uv.y + (fract(aWho.y * 7.) < .45 * uCheer ? 0. : 1.)) / 2.);').replace('#include <beginnormal_vertex>', 'vec3 objectNormal = vec3(0., .55, 0.);')
-      .replace('#include <begin_vertex>', `vec3 transformed = position; vec2 to = cameraPosition.xz - instanceMatrix[3].xz; to /= max(length(to), .001); transformed = vec3(position.x * to.y, position.y + max(0., sin(uTime * (5. + 3. * aWho.y) + aWho.y * 40.)) * .10 * uCheer, -position.x * to.x) * step(26., distance(uEye.xz, instanceMatrix[3].xz));`); }); });
-    const by = {}; for (const p of crowd) { const k2 = Math.floor(nearest(p[0], p[2])?.s / 120); (by[k2] ??= []).push(p); } const base = new THREE.PlaneGeometry(.92, 1.84).translate(0, .9, 0);
-    for (const l of Object.values(by)) { const g = base.clone(), who = new Float32Array(l.length * 2); l.forEach((p, i) => { const w = Math.floor(r() * 8); who[i * 2] = w; who[i * 2 + 1] = r(); figure(scatter, p, w, r); }); g.setAttribute('aWho', new THREE.InstancedBufferAttribute(who, 2)); const m = instanced(g, mat, l.map((p) => { const s = .9 + r() * .16; return new THREE.Matrix4().compose(new V3(...p), new THREE.Quaternion(), new V3(s, s, s)); }), { name: 'crowd', cast: false }); far(noGlass(m), 320); }
+    const q = rng(77), by = {}; for (const [x, y, z, calm] of crowd) { const n = nearest(x, z), f = n ? at(n.s, 0, {}) : { x: 0, z: 0 }, k2 = Math.floor((n?.s ?? 0) / 120), alone = calm && !(n?.dist < 20); (by[k2] ??= []).push([x, y, z, alone ? q() * PI * 2 : Math.atan2(f.x - x, f.z - z) + (q() - .5) * (calm ? 2 : .8), calm]); }
+    for (const m of seat(scatter, Object.values(by), q, { warm: map.id === 'alpine' })) { scene.add(m); m.frustumCulled = true; m.computeBoundingSphere(); m.receiveShadow = true; far(noGlass(m), 320); }
   }
   // Flags.
   {
@@ -299,5 +266,5 @@ export function createScenery(k) {
     }
   }
 
-  return { wheel, cheer, update(t, dt, night) { if (wheel) wheel.userData.bulbs.emissiveIntensity = night ? 5 : 1.2; for (const f of anim) f(t, dt, night); } };
+  return { wheel, update(t, dt, night) { if (wheel) wheel.userData.bulbs.emissiveIntensity = night ? 5 : 1.2; for (const f of anim) f(t, dt, night); } };
 }
