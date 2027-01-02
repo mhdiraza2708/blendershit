@@ -42,6 +42,7 @@ export function createWarmer(renderer, scene, camera, light, target) {
     // Queue a job; first: ahead of everything else.
     add(key, job, done) { jobs.push({ key, job, done }); },
     finish(key) { const j = jobs.find((x) => x.key === key); if (j) end(j, finish(j.job)); }, // right now, however long it takes
+    drop(key) { const i = jobs.findIndex((x) => x.key === key); if (i >= 0) jobs.splice(i, 1); },
     first(key) { const i = jobs.findIndex((j) => j.key === key); if (i > 0) jobs.unshift(...jobs.splice(i, 1)); },
     // Work for about ms milliseconds on whatever is allowed right now, and at most turns things that should have a frame to themselves. Says whether there was anything to do.
     tick(ms, turns = 1, allowed = () => true) {

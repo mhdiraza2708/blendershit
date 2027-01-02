@@ -131,13 +131,13 @@ export function createPipeline(renderer, scene, camera, world, light, opts = {})
   const showFor = (list, v) => list.forEach((o) => { if (v) { o.visible = o.userData.vis; } else { o.userData.vis = o.visible; o.visible = false; } });
   const noRefl = [], noCube = []; // extra objects hidden in those passes (rain, contact shadows)
   function drawCube(pos, hideCars, n) {
-    cube.position.copy(pos); cube.updateMatrixWorld(true); const h = [...hideCars, ...world.hide.cube, ...noCube], on = reflection.uReflOn.value; showFor(h, false); reflection.uReflOn.value = 0;
+    cube.position.copy(pos); cube.updateMatrixWorld(true); const h = [...hideCars, ...world.hide.cube, ...noCube], on = reflection.uReflOn.value; showFor(h, false); reflection.uReflOn.value = 0; shared.uAll.value = 1;
     for (let i = 0; i < n; i++) { renderer.setRenderTarget(cubeRT, face); renderer.render(scene, cube.children[face]); face = (face + 1) % 6; if (face === 0) { cubeRT.texture.needsPMREMUpdate = true; cubeWarm = true; } }
-    reflection.uReflOn.value = on; showFor(h, true);
+    reflection.uReflOn.value = on; shared.uAll.value = 0; showFor(h, true);
   }
 
   // Things that would be a couple of pixels wide in the mirror are left out of it, unless they glow.
-  const small = [], sm = new THREE.Vector3(); let listed = false;
+  const small = [], sm = new THREE.Vector3(); let listed = false; const refresh = () => { listed = false; };
   function tooSmall(eye, k) {
     if (!listed) { listed = true; small.length = 0; scene.traverse((o) => { if (!o.isMesh || !o.frustumCulled || o.userData.stand || (o.material.emissive && o.material.emissive.getHex())) return; if (o.isInstancedMesh && !o.boundingSphere) o.computeBoundingSphere(); if (!o.geometry.boundingSphere) o.geometry.computeBoundingSphere(); small.push([o, o.boundingSphere ?? o.geometry.boundingSphere]); }); }
     const out = []; for (const [o, b] of small) if (o.visible) { const e = o.matrixWorld.elements, r = b.radius * Math.max(Math.hypot(e[0], e[1], e[2]), Math.hypot(e[4], e[5], e[6]), Math.hypot(e[8], e[9], e[10])); if (r * k < 2.5 * (sm.copy(b.center).applyMatrix4(o.matrixWorld).distanceTo(eye) - r)) out.push(o); } return out;
@@ -179,7 +179,7 @@ export function createPipeline(renderer, scene, camera, world, light, opts = {})
 
   const tiny = new THREE.WebGLRenderTarget(1, 1), blind = new THREE.PerspectiveCamera(10, 1, .01, .02); blind.position.set(0, 9000, 0); blind.updateMatrixWorld();
   let first = true;
-  const api = {
+  const api = { refresh,
     set, flags, T, Q, stats, resize, addCar, noRefl, noCube, cubeRT, hasTimer: !!ext, draw, M,
     get timing() { return timing; }, startTiming(s = false) { timing = true; sync = s; for (const k in stats) delete stats[k]; }, stopTiming() { timing = false; },
     // The world just changed colour: refresh all six sides of the paint's surroundings over the next three frames.

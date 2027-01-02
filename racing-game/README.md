@@ -1,6 +1,14 @@
 # Coast Run
 
-A Three.js racing game on a 4.4 km coast road: pick one of four cars, then two laps against four rivals, or a free drive. Everything (car, road, scenery, textures, sound) is made in code; there are no model or image files.
+A Three.js racing game on three roads: pick a road and one of four cars, then two laps against four rivals, or a free drive.
+
+| Road | Length | What is there |
+| --- | --- | --- |
+| Coast Road | 4.4 km | Sea cliffs, harbour town, beach, sea gallery, viaduct |
+| Alpine Pass | 4.0 km | Frozen lake, chalet village, hairpins, summit tunnel, cable car. Rain falls as snow |
+| Red Canyon | 3.7 km | Long straights, motel strip, a canyon with a stone arch over the road |
+
+Cars, roads, buildings and sound are made in code. Ground surfaces are photo scans and the trees are real branch-and-leaf models; [CREDITS.md](CREDITS.md) lists where they come from.
 
 ## Run it
 
@@ -16,6 +24,7 @@ Then open <http://localhost:8765>. `studio.html?view=front` shows the car alone 
 
 | Key | Does |
 | --- | --- |
+| 1 2 3 in the menu | Choose a road (R1 on a controller) |
 | ← → / C in the menu | Choose a car / change its paint |
 | W A S D or arrows | Drive |
 | Space | Handbrake |
@@ -42,7 +51,12 @@ PS5 and other standard controllers work (the menu lists the buttons), and touch 
 | `js/cars.js` | Umbra, Bruiser and Switchback: shapes, openings, parts and handling, as data |
 | `js/carkit.js` | Shared car building: curved shells, cut panel gaps and vents, baked relief, materials, wheels |
 | `js/track.js` | The road's path, its surface and the wet reflections |
-| `js/world.js` | Terrain, sea, cliffs, trees, houses, the town, signs and lamps |
+| `js/maps.js` | The three roads as data: path, zones, colours, names |
+| `js/assets.js` | Loads the ground scans and tree models |
+| `js/ground.js` | Land and mountains, and the material that blends the ground scans |
+| `js/scatter.js` | Places trees, bushes, grass and rocks at three levels of detail |
+| `js/alpine.js`, `js/desert.js` | Everything that only exists on those two roads |
+| `js/world.js` | Builds a map: sea, houses, the coast town, signs and lamps |
 | `js/scenery.js` | Festival stands, pier, viaduct, sea gallery, lighthouse, boats, boards, palms |
 | `js/cockpit.js` | The cabin: wheel, dash screen and live mirror |
 | `js/fx.js` | Nitro flames and trails, smoke, dust, sparks, skid marks, rain |
@@ -54,6 +68,8 @@ PS5 and other standard controllers work (the menu lists the buttons), and touch 
 | `js/main.js` | Start-up, race rules, frame loop |
 
 ## Cost of each pass
+
+These figures were taken on Coast Road **before** the three-map update. That update raised a daytime frame from about 3.6 to 6.0 million triangles and from 707 to 885 draw calls, so expect higher figures now. No real graphics card has been measured.
 
 Milliseconds at 1280×720 in the town at night in rain, the heaviest case. **These come from a software renderer with no graphics card**, so only the proportions mean anything. Press F for real figures on your machine.
 

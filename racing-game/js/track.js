@@ -2,23 +2,23 @@
 import * as THREE from 'three';
 import { clamp, GLSL_NOISE, lerp, mod, patch, shared, smooth } from './util.js';
 
-export const ROAD_HALF = 5.6;
-const CONTROL = [ // x, height, z. Up the coast, through the town, over the hills and back down to the sea.
-  [250, 3.0, -640], [268, 3.2, -440], [240, 4.2, -250], [262, 3.6, -60], [234, 4.4, 120], [256, 3.6, 300], [228, 3.4, 470], [160, 4.6, 600],
-  [40, 7, 668], [-100, 9, 640], [-190, 11.5, 530], [-168, 15, 400], [-240, 20, 300], [-360, 27, 335], [-465, 34, 270], [-455, 41, 155], [-345, 46, 110],
-  [-235, 50, 75], [-225, 49, -20], [-320, 46, -65], [-440, 43, -105], [-520, 38, -215], [-455, 31, -335], [-330, 25, -350], [-235, 20, -285], [-135, 15, -330],
-  [-130, 12, -455], [-215, 10, -560], [-160, 8, -690], [0, 5.5, -760], [150, 4, -750],
-];
+export const ROAD_HALF = 5.6, START = 60;
+const CELL = 50, grid = new Map();
+// These describe the circuit that is loaded; setTrack() fills them in and every importer sees the new values.
+export let LENGTH = 0, TOWN = [0, 0], SPOT = {}, TRACK = null;
+let N = 0, DS = 1, P = [], T = [], K = new Float32Array(0), deck = null;
 
-const crv = new THREE.CatmullRomCurve3(CONTROL.map((p) => new THREE.Vector3(...p)), true, 'centripetal');
-crv.arcLengthDivisions = 4000;
-export const LENGTH = crv.getLength();
-const N = Math.round(LENGTH / 2), DS = LENGTH / N;
-const P = [], T = [], K = new Float32Array(N);
-for (let i = 0; i < N; i++) { P.push(crv.getPointAt(i / N)); const t = crv.getTangentAt(i / N); T.push(t.normalize()); }
-for (let i = 0; i < N; i++) { // signed curvature; positive turns left
-  const a = T[mod(i - 4, N)], b = T[(i + 4) % N];
-  K[i] = Math.asin(clamp(a.z * b.x - a.x * b.z, -1, 1)) / (8 * DS);
+export function setTrack(map) {
+  const crv = new THREE.CatmullRomCurve3(map.road.map((p) => new THREE.Vector3(...p)), true, 'centripetal'); crv.arcLengthDivisions = 4000;
+  TRACK = map; LENGTH = crv.getLength(); N = Math.round(LENGTH / 2); DS = LENGTH / N; P = []; T = []; K = new Float32Array(N); grid.clear();
+  for (let i = 0; i < N; i++) { P.push(crv.getPointAt(i / N)); T.push(crv.getTangentAt(i / N).normalize()); }
+  for (let i = 0; i < N; i++) { // signed curvature; positive turns left
+    const a = T[mod(i - 4, N)], b = T[(i + 4) % N]; K[i] = Math.asin(clamp(a.z * b.x - a.x * b.z, -1, 1)) / (8 * DS);
+    const p = P[i], k = Math.floor(p.x / CELL) + ',' + Math.floor(p.z / CELL); if (!grid.has(k)) grid.set(k, []); grid.get(k).push(i);
+  }
+  // Named stretches of road: [from, to], given as distances or as two points on the plan.
+  const where = (q) => (typeof q === 'number' ? q : nearest(...q).s), span = ([a, b]) => [where(a), where(b)];
+  TOWN = map.town ? span(map.town) : [-1, -1]; SPOT = Object.fromEntries(Object.entries(map.spots ?? {}).map(([k, v]) => [k, span(v)])); deck = SPOT.bridge ?? null;
 }
 
 // Position and frame at distance s. d is the lateral offset, positive to the driver's right.
@@ -31,8 +31,6 @@ export function at(s, d = 0, out = {}) {
   return out;
 }
 
-const CELL = 50, grid = new Map();
-P.forEach((p, i) => { const k = Math.floor(p.x / CELL) + ',' + Math.floor(p.z / CELL); if (!grid.has(k)) grid.set(k, []); grid.get(k).push(i); });
 function project(i, x, z) {
   const t = T[i], dx = x - P[i].x, dz = z - P[i].z, l = Math.hypot(t.x, t.z);
   const along = (dx * t.x + dz * t.z) / l, d = (-dx * t.z + dz * t.x) / l;
@@ -53,15 +51,10 @@ export function nearest(x, z, hint = null, reach = 3) {
   return bi < 0 ? null : project(bi, x, z);
 }
 
-const townA = nearest(135, 625).s, townB = nearest(-182, 445).s;
-export const TOWN = [townA, townB];
-export const inTown = (s, pad = 0) => { s = mod(s, LENGTH); return s > townA - pad && s < townB + pad; };
-// Named stretches of road: [from, to]. The bridge crosses a ravine; the gallery is a roof on columns, open to the sea.
-const stretch = (a, b) => [nearest(...a).s, nearest(...b).s];
-export const START = 60;
-export const SPOT = { festival: [20, 330], gallery: stretch([250, 30], [240, 165]), beach: stretch([250, 340], [205, 540]), bridge: stretch([-335, -70], [-445, -107]), climb: stretch([-168, 400], [-225, -20]), descent: stretch([-520, -215], [-215, -560]) };
-export const inSpot = (k, s, pad = 0) => { s = mod(s, LENGTH); return s > SPOT[k][0] - pad && s < SPOT[k][1] + pad; };
-export const onBridge = (s) => { s = mod(s, LENGTH); return smooth(SPOT.bridge[0] - 4, SPOT.bridge[0] + 8, s) * smooth(SPOT.bridge[1] + 4, SPOT.bridge[1] - 8, s); };
+export const inTown = (s, pad = 0) => { s = mod(s, LENGTH); return TOWN[1] > 0 && s > TOWN[0] - pad && s < TOWN[1] + pad; };
+export const inSpot = (k, s, pad = 0) => { const q = SPOT[k]; if (!q) return false; s = mod(s, LENGTH); return s > q[0] - pad && s < q[1] + pad; };
+export const onBridge = (s) => { if (!deck) return 0; s = mod(s, LENGTH); return smooth(deck[0] - 4, deck[0] + 8, s) * smooth(deck[1] + 4, deck[1] - 8, s); };
+export const samples = () => P;
 export const camber = (d) => .06 * (1 - (Math.min(Math.abs(d), 6) / 6) ** 2);
 
 // A strip that follows the road. profile: [[lateral, height], ...]; uv = (distance, lateral).
@@ -93,7 +86,7 @@ export function roadMaterial() {
       .replace('#include <common>', `#include <common>
         ${GLSL_NOISE}
         varying vec2 vRoad; varying float vCurve; varying vec3 vW; varying vec4 vRefl;
-        uniform sampler2D uNoise, uRefl; uniform float uWet, uRain, uTime, uWeather, uReflOn; uniform vec2 uReflTexel;
+        uniform vec3 uTE, uTA; uniform float uDrift; uniform sampler2D uNoise, uRefl; uniform float uWet, uRain, uTime, uWeather, uReflOn; uniform vec2 uReflTexel;
         float rPuddle, rDamp, rGrain; vec2 rSlope;
         vec2 rot(vec2 p){ return vec2(.8*p.x - .6*p.y, .6*p.x + .8*p.y); }
         float aggregate(vec2 p){ // two scales at different angles, so the tile never lines up with itself
@@ -139,7 +132,10 @@ export function roadMaterial() {
         col = mix(col, vec3(.62, .60, .55) * (.85 + .2 * rGrain), paint);
         // Gravel and dust gather on the shoulder.
         float edge = smoothstep(5.35, 6.0, ad + (mid.a - .5) * .9);
-        col = mix(col, mix(vec3(.20, .17, .125), vec3(.33, .28, .21), rGrain) * (.75 + .5 * broad.r), edge);
+        col = mix(col, mix(uTE * .80, uTE * 1.30, rGrain) * (.75 + .5 * broad.r), edge);
+        // Snow or blown sand: heaped at the edges and along the middle, swept thin where tyres run.
+        float dr = uDrift * (.16 + .84 * smoothstep(2.2, 5.6, ad + (mid.a - .5) * 1.6) + .30 * smoothstep(.7, .1, ad)) * (1. - .75 * clamp(wear, 0., 1.)); dr = smoothstep(.42, .78, dr * .8 + texture2D(uNoise, vec2(s * .018, d * .11)).r * .55 + (rGrain - .5) * .35 + uDrift * .10 - .12) * min(1., uDrift * 1.6) * (1. - edge);
+        col = mix(col, uTA * (.78 + .3 * rGrain), dr * .88);
         // Wetness: puddles sit in wheel paths and dips; everything else is only damp.
         float dip = broad.r * .52 + mid.a * .30 + wear * .12 + smoothstep(3.8, 5.4, ad) * .10;
         rPuddle = smoothstep(.505, .60, dip) * uWet * (1. - edge * .6);
@@ -148,7 +144,7 @@ export function roadMaterial() {
         diffuseColor.rgb = col;
         rSlope = vec2(aggregate(vW.xz + vec2(.006, 0.)) - rGrain, aggregate(vW.xz + vec2(0., .006)) - rGrain) * fine * .62;`)
       .replace('#include <roughnessmap_fragment>', `
-        float roughnessFactor = mix(.93 - .15 * wear - .2 * paint, .97, edge);
+        float roughnessFactor = mix(.93 - .15 * wear - .2 * paint, .97, max(edge, dr));
         roughnessFactor = mix(roughnessFactor, .50, rDamp * .8); roughnessFactor = mix(roughnessFactor, .07, rPuddle);`)
       .replace('#include <normal_fragment_maps>', `
         vec2 sl = rSlope * mix(1.15, .0, rPuddle) * mix(1., .6, rDamp);

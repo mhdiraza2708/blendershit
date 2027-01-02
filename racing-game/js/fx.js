@@ -6,16 +6,16 @@ export function createRain(light, count = 2600) {
   const r = rng(77), g = new THREE.InstancedBufferGeometry(), seed = new Float32Array(count * 4); for (let i = 0; i < seed.length; i++) seed[i] = r();
   g.setAttribute('position', new THREE.Float32BufferAttribute([-1, 0, 0, 1, 0, 0, 1, 1, 0, -1, 1, 0], 3)); g.setIndex([0, 1, 2, 0, 2, 3]); g.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seed, 4)); g.instanceCount = count;
   const mat = new THREE.ShaderMaterial({
-    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, forceSinglePass: true, uniforms: { ...light.volume, uTime: shared.uTime, uVel: { value: new THREE.Vector3() }, uAmb: { value: new THREE.Color() }, uPx: { value: .0015 } },
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, forceSinglePass: true, uniforms: { ...light.volume, uTime: shared.uTime, uVel: { value: new THREE.Vector3() }, uAmb: { value: new THREE.Color() }, uPx: { value: .0015 }, uSnow: { value: 0 } },
     vertexShader: `#define NL ${light.count}
-      attribute vec4 aSeed; uniform vec4 uLPos[NL]; uniform vec3 uLCol[NL], uLDir[NL], uVel, uAmb; uniform float uTime, uPx; varying vec3 vC; varying vec2 vQ;
+      attribute vec4 aSeed; uniform vec4 uLPos[NL]; uniform vec3 uLCol[NL], uLDir[NL], uVel, uAmb; uniform float uTime, uPx, uSnow; varying vec3 vC; varying vec2 vQ;
       void main(){
-        vec3 box = vec3(34., 15., 34.), fall = vec3(.8, -10.5 - 3. * aSeed.w, .5), o = cameraPosition - box * .5;
-        vec3 p = mod(aSeed.xyz * box + fall * uTime - o, box) + o; vec3 rel = (fall - uVel) * (.018 + .012 * aSeed.w); float ll = length(rel); rel *= min(1., 1.05 / ll);
-        vec3 toC = cameraPosition - p, side = normalize(cross(rel, toC)); float dist = length(toC), w = max(.0035, uPx * dist * .55);
+        vec3 box = vec3(34., 15., 34.), fall = mix(vec3(.8, -10.5 - 3. * aSeed.w, .5), vec3(1.1, -1.5 - .7 * aSeed.w, .6), uSnow), o = cameraPosition - box * .5;
+        vec3 p = mod(aSeed.xyz * box + fall * uTime - o, box) + o; vec3 rel = (fall - uVel) * (.018 + .012 * aSeed.w); float ll = length(rel); rel *= min(1., mix(1.05, .55, uSnow) / ll);
+        vec3 toC = cameraPosition - p, side = normalize(cross(rel, toC)); float dist = length(toC), w = max(mix(.0035, .013, uSnow), uPx * dist * .55); p.xz += uSnow * .35 * vec2(sin(uTime * .9 + aSeed.x * 40.), cos(uTime * .7 + aSeed.y * 40.)); rel = mix(rel, rel + vec3(0., .024, 0.), uSnow);
         vec3 q = p + rel * position.y + side * position.x * w; vec3 L = uAmb;
         for (int k = 0; k < NL; k++) { vec3 v = p - uLPos[k].xyz; float r2 = dot(v, v), r = sqrt(r2), c = dot(v / max(r, .01), uLDir[k]), a; if (uLPos[k].w > 1.5) a = smoothstep(.915, .99, c) / (1. + r2 * .03) * .05; else if (uLPos[k].w > .5) a = smoothstep(.35, .85, c) / (1.5 + r2) * .30; else a = 1. / (2. + r2) * .18; L += uLCol[k] * a; }
-        vC = L * (.0035 / w) * smoothstep(.5, 2.2, dist) * smoothstep(17., 9., dist); vQ = position.xy; gl_Position = projectionMatrix * viewMatrix * vec4(q, 1.);
+        vC = L * mix(.0035, .0075, uSnow) / w * smoothstep(.5, 2.2, dist) * smoothstep(17., 9., dist); vQ = position.xy; gl_Position = projectionMatrix * viewMatrix * vec4(q, 1.);
       }`,
     fragmentShader: 'varying vec3 vC; varying vec2 vQ; void main(){ float a = (1. - vQ.x * vQ.x) * sin(vQ.y * 3.1416); gl_FragColor = vec4(vC * a, 1.); }',
   });

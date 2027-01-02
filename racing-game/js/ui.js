@@ -1,6 +1,7 @@
 // HUD, menu, picture settings, key presses, gamepad and touch.
 import { clamp, mod } from './util.js';
 import { at, LENGTH } from './track.js';
+import { MAP_LIST } from './maps.js';
 import { SETTINGS } from './post.js';
 
 const $ = (id) => document.getElementById(id);
@@ -37,7 +38,7 @@ export function createUI(on) {
       const old = was.get(g.index) ?? [], now = g.buttons.map((b) => b.pressed), hit = (k) => now[k] && !old[k], menu = !$('menu').hidden, std = g.mapping === 'standard', y = g.axes[1] ?? 0; was.set(g.index, now); if (now.some(Boolean)) padMode(true);
       if (menu) {
         const s = Math.abs(y) > .55 ? Math.sign(y) : 0; if (s && s !== stick) move(s); stick = s; if (std && hit(12)) move(-1); if (std && hit(13)) move(1);
-        const x = g.axes[0] ?? 0, q = Math.abs(x) > .6 ? Math.sign(x) : 0, lr = std && hit(14) ? -1 : std && hit(15) ? 1 : q !== side ? q : 0; side = q; if (lr) { if ($('menu').classList.contains('paused')) move(lr); else on.car(lr); } if (!$('menu').classList.contains('paused') && hit(4)) on.key('KeyC');
+        const x = g.axes[0] ?? 0, q = Math.abs(x) > .6 ? Math.sign(x) : 0, lr = std && hit(14) ? -1 : std && hit(15) ? 1 : q !== side ? q : 0; side = q; if (lr) { if ($('menu').classList.contains('paused')) move(lr); else on.car(lr); } if (!$('menu').classList.contains('paused') && hit(4)) on.key('KeyC'); if (!$('menu').classList.contains('paused') && hit(5)) { const l = [...$('maps').children], n = l.findIndex((b) => b.getAttribute('aria-pressed') === 'true'); on.map(l[(n + 1) % l.length].dataset.id); }
         if (hit(std ? 0 : 1)) { const b = document.activeElement; if (b?.tagName === 'BUTTON' && $('menu').contains(b)) b.click(); } else if (hit(9)) { if ($('menu').classList.contains('paused')) on.key('Escape'); else $('race').click(); } else if (std && hit(1) && $('menu').classList.contains('paused')) on.key('Escape');
       } else if (!$('photo').hidden && std && hit(1)) on.key('KeyP'); else for (const [k, c] of Object.entries(ACT)) if (hit(+k) && (std || +k === 4 || +k === 9)) { on.key(c); break; }
     }
@@ -58,9 +59,14 @@ export function createUI(on) {
     return i;
   };
 
-  // The map is drawn once; only the dots move.
-  const map = $('map'), g = map.getContext('2d'), pts = []; let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9; for (let s = 0; s < LENGTH; s += 12) { const f = at(s); pts.push([f.x, f.z]); x0 = Math.min(x0, f.x); x1 = Math.max(x1, f.x); z0 = Math.min(z0, f.z); z1 = Math.max(z1, f.z); }
-  const k = 212 / Math.max(x1 - x0, z1 - z0), X = (x) => 120 - (x - (x0 + x1) / 2) * k, Y = (z) => 120 - (z - (z0 + z1) / 2) * k, path = new Path2D(); pts.forEach((p, i) => path[i ? 'lineTo' : 'moveTo'](X(p[0]), Y(p[1]))); path.closePath();
+  // The map is drawn once per circuit; only the dots move.
+  const map = $('map'), g = map.getContext('2d'); let X, Y, path; ui.track = () => { const pts = []; let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9; for (let s = 0; s < LENGTH; s += 12) { const f = at(s); pts.push([f.x, f.z]); x0 = Math.min(x0, f.x); x1 = Math.max(x1, f.x); z0 = Math.min(z0, f.z); z1 = Math.max(z1, f.z); }
+  const k = 212 / Math.max(x1 - x0, z1 - z0); X = (x) => 120 - (x - (x0 + x1) / 2) * k; Y = (z) => 120 - (z - (z0 + z1) / 2) * k; path = new Path2D(); pts.forEach((p, i) => path[i ? 'lineTo' : 'moveTo'](X(p[0]), Y(p[1]))); path.closePath(); }; ui.track();
+  // The choice of circuit: each button shows the shape of its road.
+  { const NS = 'http://www.w3.org/2000/svg'; $('maps').replaceChildren(...MAP_LIST.map((m, i) => { const b = document.createElement('button'), v = document.createElementNS(NS, 'svg'), p = document.createElementNS(NS, 'path'), q = m.road, n = q.length, xs = q.map((c) => -c[0]), zs = q.map((c) => -c[2]), cx = (Math.min(...xs) + Math.max(...xs)) / 2, cz = (Math.min(...zs) + Math.max(...zs)) / 2, k = 88 / Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...zs) - Math.min(...zs)), P = (j) => [(xs[j % n] - cx) * k, (zs[j % n] - cz) * k], mid = (j) => { const a = P(j), c = P(j + 1); return `${((a[0] + c[0]) / 2).toFixed(1)} ${((a[1] + c[1]) / 2).toFixed(1)}`; };
+    p.setAttribute('d', `M${mid(0)}` + q.map((_, j) => `Q${P(j + 1).map((w) => w.toFixed(1)).join(' ')} ${mid(j + 1)}`).join('')); v.setAttribute('viewBox', '-50 -50 100 100'); v.setAttribute('aria-hidden', 'true'); v.append(p); const t = document.createElement('b'), d = document.createElement('small'); t.textContent = m.name; d.textContent = m.place; b.append(v, t, d); b.dataset.id = m.id; b.onclick = () => on.map(m.id); return b; })); }
+  ui.map = (m) => { for (const b of $('maps').children) b.setAttribute('aria-pressed', b.dataset.id === m.id); $('optRain').textContent = m.id === 'alpine' ? 'Snow' : 'Rain'; };
+  ui.loading = (text) => { $('load').classList.remove('done'); $('load').querySelector('span').textContent = text; ui.progress(0); };
   const dot = (x, z, r, c) => { g.beginPath(); g.arc(X(x), Y(z), r, 0, 7); g.fillStyle = c; g.fill(); g.lineWidth = 2; g.strokeStyle = 'rgba(0,0,0,.6)'; g.stroke(); };
   // The gauge: a chrome-rimmed rev counter with a sweeping needle, and the nitro level as an arc outside it.
   const gc = $('gauge'), c = gc.getContext('2d'), S = 560, mid = 280, A0 = Math.PI * .75, AR = Math.PI * 1.36, ang = (v) => A0 + AR * v, face = document.createElement('canvas'); gc.width = gc.height = face.width = face.height = S; let needle = 0, shown = 0;
