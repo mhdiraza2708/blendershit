@@ -39,11 +39,13 @@ body.driving canvas#c { cursor: none; }
 #panel .row { display: flex; flex-wrap: wrap; gap: 7px; margin: 10px 0 2px; } #panel button, #panel select { padding: 6px 11px; background: rgba(251, 244, 234, .15); color: inherit; border-radius: 7px; border: 0; font: inherit; } #panel option { color: #000; } #panel button[aria-pressed=true] { background: var(--sun); color: var(--night); }
 #perf { position: fixed; left: var(--edge); bottom: 18px; margin: 0; padding: 11px 14px; border-radius: 10px; background: rgba(13, 20, 32, .86); font: 12.5px/1.5 ui-monospace, Menlo, Consolas, monospace; }
 #photo { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); padding: 8px 15px; border-radius: 8px; background: var(--plate); }
-#load { position: fixed; inset: 0; display: grid; place-items: center; background: #0d1420; font-size: 18px; transition: opacity .5s; } #load.done { opacity: 0; pointer-events: none; }
+#load { position: fixed; inset: 0; display: grid; place-items: center; background: #0d1420; font-size: 18px; transition: opacity .5s; } #load i { display: block; height: 3px; margin-top: 16px; border-radius: 2px; background: linear-gradient(#ff6a4a, #ff6a4a) 0 / calc(var(--k, 0) * 100%) 100% no-repeat rgba(255, 255, 255, .14); }
+.waiting #optRain, .waiting #optNight { animation: wait .7s ease-in-out infinite alternate; } @keyframes wait { to { opacity: .45; } }
+#load.done { opacity: 0; pointer-events: none; }
 #touch { position: fixed; inset: auto 14px 14px; display: flex; gap: 10px; } #touch button { width: 76px; height: 76px; border-radius: 50%; background: rgba(13, 20, 32, .5); touch-action: none; } #touch button:nth-child(2) { margin-right: auto; }
 body.touch #gauge { bottom: 92px; width: 150px; } body.touch .keys, #padkeys, body.pad #keys { display: none; } body.pad #padkeys { display: grid; }
 @media (max-width: 640px) { #map { width: 92px; height: 92px; } } @media (max-height: 560px) { #menu { padding-top: 20px; } }
-@media (prefers-reduced-motion: reduce) { #toast, #load, .sign, #gain { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .waiting .opt { animation: none !important; } #toast, #load, .sign, #gain { transition: none; } }
 
 #touch .n { background: rgba(11, 78, 162, .75); }
 

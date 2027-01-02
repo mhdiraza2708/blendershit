@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clamp, dataTexture, lerp, patch, rng, shared, smooth, GLSL_NMAP, GLSL_NOISE } from './util.js';
+import { finish } from './warm.js';
 
 const PI = Math.PI, SLOPE = .9;
 export const box2 = (x, y, w, h, r) => { const a = Math.abs(x) - w + r, b = Math.abs(y) - h + r; return Math.hypot(Math.max(a, 0), Math.max(b, 0)) + Math.min(Math.max(a, b), 0) - r; };
@@ -20,10 +21,11 @@ export function bspline(p, t) {
 
 // Build a closed ring mesh from rows of half-section points, mirrored in x.
 // uv is (length, girth) in metres; aSec is the 0..1 section parameter.
-export function loftMirror(rows, cols, point) {
+export const loftMirror = (rows, cols, point) => finish(loft(rows, cols, point));
+export function* loft(rows, cols, point) {
   const ring = cols * 2, pos = [], uv = [], sec = [], rowAt = [], idx = [];
-  rows.forEach((row, i) => {
-    const pts = [];
+  for (let i = 0; i < rows.length; i++) {
+    if (i % 40 === 39) yield; const row = rows[i], pts = [];
     for (let j = 0; j <= cols; j++) pts.push(point(row, j / cols));
     for (let j = 0; j < ring; j++) {
       const m = j > cols, q = pts[m ? ring - j : j];
@@ -35,14 +37,15 @@ export function loftMirror(rows, cols, point) {
       const a = (i - 1) * ring + j, b = (i - 1) * ring + (j + 1) % ring, c = i * ring + j, d = i * ring + (j + 1) % ring;
       idx.push(a, c, b, b, c, d);
     }
-  });
+  }
+  yield;
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   g.setAttribute('aSec', new THREE.Float32BufferAttribute(sec, 1));
   g.setAttribute('aRow', new THREE.Float32BufferAttribute(rowAt, 1));
-  g.setIndex(idx);
-  g.computeVertexNormals();
+  g.setIndex(idx); yield;
+  g.computeVertexNormals(); yield;
   // Flip if the winding came out inside-out.
   const p = g.attributes.position, n = g.attributes.normal;
   let d = 0;
@@ -58,18 +61,18 @@ export function inset(g, d) {
 }
 
 // ---- Body normal map: relief(|x|, y, z, out) gives a height in metres and bare metal ---
-export function bakeBody(body, rows, cols, relief) {
+export function* bakeBody(body, rows, cols, relief) { // a generator, so the work can be spread over many frames (see warm.js)
   const W = 2048, H = 768, src = body.attributes.position.array, ring = cols * 2, P = new Float32Array(W * H * 3), hgt = new Float32Array(W * H), met = new Uint8Array(W * H), o = [0, 0];
-  for (let j = 0, n = 0; j < H; j++) { const b = (j + .5) / H * cols, j0 = Math.min(Math.floor(b), cols - 1), fb = b - j0;
+  for (let j = 0, n = 0; j < H; j++) { if (j % 12 === 11) yield; const b = (j + .5) / H * cols, j0 = Math.min(Math.floor(b), cols - 1), fb = b - j0;
     for (let i = 0; i < W; i++, n++) { const a = (i + .5) / W * (rows - 1), i0 = Math.min(Math.floor(a), rows - 2), fa = a - i0, k0 = (i0 * ring + j0) * 3, k1 = k0 + ring * 3;
       for (let c = 0; c < 3; c++) P[n * 3 + c] = (src[k0 + c] * (1 - fb) + src[k0 + 3 + c] * fb) * (1 - fa) + (src[k1 + c] * (1 - fb) + src[k1 + 3 + c] * fb) * fa;
       relief(Math.abs(P[n * 3]), P[n * 3 + 1], P[n * 3 + 2], o); hgt[n] = o[0]; met[n] = o[1]; } }
   const px = new Uint8Array(W * H * 4), len = (a, b) => Math.max(1e-3, Math.hypot(P[a * 3] - P[b * 3], P[a * 3 + 1] - P[b * 3 + 1], P[a * 3 + 2] - P[b * 3 + 2])), q = (s) => Math.round(128 + clamp(s / SLOPE, -1, 1) * 127);
-  for (let j = 0, n = 0; j < H; j++) for (let i = 0; i < W; i++, n++) {
+  for (let j = 0, n = 0; j < H; j++) { if (j % 24 === 23) yield; for (let i = 0; i < W; i++, n++) {
     const l = i ? n - 1 : n, r = i < W - 1 ? n + 1 : n, d = j ? n - W : n, u = j < H - 1 ? n + W : n, L = i > 6 ? n - 6 : n, R = i < W - 7 ? n + 6 : n, D = j > 6 ? n - 6 * W : n, U = j < H - 7 ? n + 6 * W : n, k = n * 4;
     px[k] = q((hgt[r] - hgt[l]) / len(r, l)); px[k + 1] = q((hgt[u] - hgt[d]) / len(u, d));
     px[k + 2] = 255 * (1 - clamp(((hgt[L] + hgt[R] + hgt[D] + hgt[U]) / 4 - hgt[n]) * 150, 0, .7)); px[k + 3] = met[n] * 255;
-  }
+  } }
   const bodyMap = new THREE.DataTexture(px, W, H); bodyMap.minFilter = THREE.LinearMipmapLinearFilter; bodyMap.magFilter = THREE.LinearFilter; bodyMap.generateMipmaps = true; bodyMap.anisotropy = 16; bodyMap.needsUpdate = true;
   return bodyMap;
 }

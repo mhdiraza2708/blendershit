@@ -11,6 +11,7 @@ import { collide, createChase, createPlayer, createRival, VIEWS } from './drive.
 import { createCockpit } from './cockpit.js';
 import { createUI, clock, wrapGap } from './ui.js';
 import { createAudio } from './audio.js';
+import { createWarmer, finish, WAIT } from './warm.js';
 
 const params = new URLSearchParams(location.search), num = (k, d) => (params.has(k) ? +params.get(k) : d);
 const manual = params.has('manual'); // tests step the game themselves
@@ -31,19 +32,38 @@ const RIVALS = [['Vega', 0x1f5fd0, '#4d8dff', 'umbra'], ['Orsini', 0xe8b21c, '#f
 const player = createPlayer(car), rivals = RIVALS.map(([name, color, colour, model], i) => { const c = createCar({ model, detail: false, color }); scene.add(c.root); return createRival(c, { name, colour, lane: i % 2 ? -2.3 : 2.3, pace: [1.0, .975, .955, .93][i] }); });
 for (const c of [car, ...rivals.map((r) => r.car)]) { const b = c.blob = contactShadow(); b.scale.set(c.spec.size[0], 1, c.spec.size[1]); c.root.add(b); post.noRefl.push(b); post.noCube.push(b); }
 // Runs for every model the player's car puts on: live reflections in its paint, and a place in the motion blur pass.
-car.onBuild = () => { for (const k of ['paint', 'plainPaint', 'canopy', 'glass', 'mirror', 'trim', 'carbon']) { const m = car.mats[k]; if (m && 'envMap' in m) { m.envMap = post.cubeRT.texture; m.envMapIntensity = k === 'paint' || k === 'plainPaint' ? 1.25 : 1; } }
-post.addCar(car, { player: true }); }; car.onBuild(); rivals.forEach((r) => post.addCar(r.car));
+car.onBuild = function* (v) { for (const k of ['paint', 'plainPaint', 'canopy', 'glass', 'mirror', 'trim', 'carbon']) { const m = v.mats[k]; if (m && 'envMap' in m) { m.envMap = post.cubeRT.texture; m.envMapIntensity = k === 'paint' || k === 'plainPaint' ? 1.25 : 1; } }
+yield* post.addCar(v, { player: true }); cockpit?.prepare(v); }; let cockpit = null; rivals.forEach((r) => finish(post.addCar(r.car))); finish(car.onBuild(car));
 const rain = createRain(light); scene.add(rain); post.noRefl.push(rain); post.noCube.push(rain);
 
-const parts = createParticles(scene, light), skids = createSkids(scene), nitro = createNitro(car, parts), cockpit = createCockpit(car, 0x8f1620), jetV = new THREE.Vector4(), amb = new THREE.Color(), heat = new THREE.Vector3();
+const parts = createParticles(scene, light), skids = createSkids(scene), nitro = createNitro(car, parts), jetV = new THREE.Vector4(), amb = new THREE.Color(), heat = new THREE.Vector3();
+cockpit = createCockpit(car, 0x8f1620); cockpit.prepare(car);
 post.noCube.push(parts.soft, parts.hot, skids.mesh, ...nitro.trails); post.noRefl.push(parts.soft, skids.mesh, nitro.pool, cockpit.root);
 
+// ---- Slow work, done ahead of time ----------------------------------------------------
+// Once the menu is up, the shaders for the other kind of light (lamps on or off) and the cars that are not on show are made in the background.
+const warmer = createWarmer(renderer, scene, camera, light, () => post.T.scene), want = { time: 'sunset', rain: false }; let go = null, modeWaits = false;
+const litKey = (lit) => 'light-' + lit, carKey = (id) => 'car-' + id, carReady = () => !warmer.has(carKey(saved.car));
+function queueWork() {
+  const lit = light.litFor(want); warmer.add(litKey(!lit), warmer.warm(warmer.meshesIn(scene), !lit), () => { if (modeWaits && light.litFor(want) === !lit) applyMode(want); });
+  for (const { id } of garage) if (!car.has(id)) warmer.add(carKey(id), (function* () { const v = yield* car.build(id, paintOf(id)), list = [...warmer.meshesIn(v.shell), ...warmer.meshesIn(v.running)]; yield* warmer.warm(list, lit, { all: true }); yield* warmer.warm(list, !lit); })(), () => { if (saved.car === id) { wearCar(); const f = go; go = null; f?.(); } });
+}
+// A few milliseconds of it per frame: more when the player is waiting, and next to nothing at speed.
+let working = false;
+function background(raw = 0) {
+  if (modeWaits) warmer.first(litKey(light.litFor(want))); if (!carReady()) warmer.first(carKey(saved.car)); // what the player asked for goes ahead of the rest
+  const waiting = modeWaits || !carReady(), drive = state === 'drive';
+  working = warmer.tick(waiting ? 14 : drive ? 2 : 6, waiting ? clamp(Math.round(raw * 120), 2, 12) : 1, (key) => waiting || !drive || (warmer.parallel && key[0] === 'l'));
+}
+// Weather and time of day, as asked for by the player. If the shaders are not there yet, it arrives when they are.
+function askMode(o) { Object.assign(want, o); const key = litKey(light.litFor(want)); modeWaits = warmer.has(key); ui.waiting(modeWaits); if (modeWaits) ui.mode(want.time, want.rain); else applyMode(want); }
+const whenReady = (fn) => () => { if (carReady()) fn(); else go = fn; };
+
 // ---- Garage -------------------------------------------------------------------------
-let building = 0;
 function fitCar() { car.blob.scale.set(car.spec.size[0], 1, car.spec.size[1]); nitro.fit(); } fitCar();
 function showCar() { ui.garage(MODELS[saved.car], garage, saved.paint[saved.car] ?? 0); try { localStorage.setItem('coast-car', JSON.stringify(saved)); } catch { /* storage blocked */ } }
-function wearCar() { clearTimeout(building); building = 0; if (car.spec.id === saved.car && car.color === paintOf(saved.car)) return; car.use(saved.car, paintOf(saved.car)); fitCar(); player.pose(0); post.cut(); ui.building(false); }
-function pickCar(d) { saved.car = garage[(garage.findIndex((m) => m.id === saved.car) + d + garage.length) % garage.length].id; showCar(); if (car.has(saved.car)) { wearCar(); return; } ui.building(true); clearTimeout(building); building = setTimeout(wearCar, 120); } // a model is built the first time it is shown
+function wearCar() { warmer.finish(carKey(saved.car)); if (car.spec.id === saved.car && car.color === paintOf(saved.car)) return; car.use(saved.car, paintOf(saved.car)); fitCar(); player.pose(0); post.cut(); ui.building(false); }
+function pickCar(d) { saved.car = garage[(garage.findIndex((m) => m.id === saved.car) + d + garage.length) % garage.length].id; showCar(); go = null; if (carReady()) { wearCar(); ui.building(false); return; } ui.building(true); } // still being built: it is swapped in when it is done
 function pickPaint(i) { const n = MODELS[saved.car].paints.length; saved.paint[saved.car] = (i + n) % n; showCar(); if (car.spec.id === saved.car) wearCar(); }
 
 // ---- Game state ---------------------------------------------------------------------
@@ -55,29 +75,33 @@ function grid() { wearCar(); rivals.forEach((r, i) => { r.root.visible = true; r
 function startRace() { grid(); Object.assign(race, { on: true, lap: 1, time: 0, lapStart: 0, best: 0, pos: 5, wait: 3.6, done: false }); setState('drive'); audio.scene = 'drive'; audio.start(); }
 function startFree() { wearCar(); race.on = false; race.wait = 0; rivals.forEach((r) => { r.root.visible = false; }); player.place(START + 20, 2.5); player.nitro = 1; chase.snap(player); skids.clear(); parts.clear(); setState('drive'); audio.scene = 'drive'; audio.start(); }
 function setState(s, text) { state = s; ui.state(s, text); post.cut(); ui.count(''); if (s === 'menu') { photo.yaw = .62; photo.pitch = .13; photo.dist = 7.2; } }
-function applyMode(o) { light.setMode(o); rain.visible = light.rain; rain.material.uniforms.uAmb.value.copy(scene.fog.color).multiplyScalar(light.night ? 2.2 : .8); ui.mode(light.time, light.rain); post.warm(carPos, [car.root]); post.cut(); }
+function applyMode(o) { light.setMode(o); want.time = light.time; want.rain = light.rain; modeWaits = false; ui.waiting(false); rain.visible = light.rain; rain.material.uniforms.uAmb.value.copy(scene.fog.color).multiplyScalar(light.night ? 2.2 : .8); ui.mode(light.time, light.rain); post.warm(); post.cut(); }
 
 const INTRO = `Two laps of a ${(LENGTH / 1000).toFixed(1)} km coast road against four rivals.`; let wasLocked = false;
-const ui = createUI({
+let loaded = false; const live = (on) => Object.fromEntries(Object.entries(on).map(([k, fn]) => [k, (...a) => { if (loaded) fn(...a); }])); // keys and clicks do nothing behind the loading screen
+const ui = createUI(live({
   padLost: () => { if (state === 'drive') setState('pause'); },
-  race: startRace, free: startFree, resume: () => setState('drive'), car: pickCar, paint: pickPaint, quit: () => { race.on = race.done = false; audio.scene = 'menu'; setState('menu', INTRO); },
+  race: whenReady(startRace), free: whenReady(startFree), resume: () => setState('drive'), car: pickCar, paint: pickPaint, quit: () => { race.on = race.done = false; audio.scene = 'menu'; setState('menu', INTRO); },
   key(c) {
     const flip = (k, label) => { post.flags[k] = !post.flags[k]; ui.syncPanel(); ui.toast(`${label} ${post.flags[k] ? 'on' : 'off'}`); };
     if (state === 'menu' && (c === 'ArrowLeft' || c === 'ArrowRight')) pickCar(c === 'ArrowLeft' ? -1 : 1); else if (state === 'menu' && c === 'KeyC') pickPaint((saved.paint[saved.car] ?? 0) + 1);
-    else if (c === 'KeyN') { applyMode({ time: { sunset: 'night', night: 'day', day: 'sunset' }[light.time] }); if (state !== 'menu') ui.toast({ day: 'Day', sunset: 'Sunset', night: 'Night' }[light.time]); }
-    else if (c === 'KeyV') { applyMode({ rain: !light.rain }); if (state !== 'menu') ui.toast(light.rain ? 'Rain' : 'Dry'); }
+    else if (c === 'KeyN') { askMode({ time: { sunset: 'night', night: 'day', day: 'sunset' }[want.time] }); if (state !== 'menu') ui.toast({ day: 'Day', sunset: 'Sunset', night: 'Night' }[want.time]); }
+    else if (c === 'KeyV') { askMode({ rain: !want.rain }); if (state !== 'menu') ui.toast(want.rain ? 'Rain' : 'Dry'); }
     else if (c === 'KeyG') flip('grade', 'Colour grade'); else if (c === 'KeyB') flip('blur', 'Motion blur'); else if (c === 'KeyT') ui.togglePanel();
     else if (c === 'KeyK') { const v = audio.toggleMusic(); ui.music(v); if (state !== 'menu') ui.toast(v ? 'Music on' : 'Music off'); } else if (c === 'KeyM') ui.toast(audio.toggle() ? 'Sound off' : 'Sound on'); else if (c === 'KeyF') { perf = !perf; if (perf) post.startTiming(!post.hasTimer); else { post.stopTiming(); ui.perf(null); } }
     else if (c === 'KeyC' && state === 'drive') { chase.mode = (chase.mode + 1) % 4; chase.lx = chase.ly = 0; ui.toast(VIEWS[chase.mode]); post.cut(); } else if (c === 'KeyR' && state === 'drive') { const d = player.dist; player.place(player.s, clamp(player.d, -3, 3)); player.dist = d; chase.snap(player); post.cut(); }
     else if (c === 'KeyP' && (state === 'drive' || state === 'photo')) { if (state === 'photo') setState('drive'); else { photo.yaw = player.h + 2.6 - player.h; photo.pitch = .12; photo.dist = 6; setState('photo'); } }
     else if (c === 'KeyH' && state === 'photo') ui.toggleHint(); else if (c === 'Escape') { if (state === 'photo') setState('drive'); else if (state === 'drive') setState('pause'); else if (state === 'pause') setState('drive'); }
   },
-});
-// Resolution looks after itself until the player picks one: below 50 fps it steps down, to 55% of the starting value at most.
-const auto = { on: !params.has('pr') && !manual, base: post.Q.pixelRatio, t: 0, n: 0 };
+}));
+// Resolution looks after itself until the player picks one. It goes by the typical frame of the last second and a half, so a single
+// hitch does not count: under 50 fps it steps down, to 55% of the starting value at most; after a long smooth stretch it tries one step up.
+const auto = { on: !params.has('pr') && !manual, base: post.Q.pixelRatio, t: 0, list: [], good: 0, tries: 3, rose: false };
 function autoResolution(raw) {
-  if (!auto.on || raw > 3 || document.hidden) return; auto.t += raw; auto.n++; if (auto.t < 2.5) return;
-  const rate = auto.n / auto.t; auto.t = auto.n = 0; if (rate < 50 && post.Q.pixelRatio > auto.base * .55) { post.Q.pixelRatio = Math.max(auto.base * .55, post.Q.pixelRatio * clamp(Math.sqrt(rate / 60), .7, .92)); resize(); }
+  if (!auto.on || raw > .5 || document.hidden || working) return; auto.t += raw; auto.list.push(raw); if (auto.t < 1.5) return;
+  const rate = 1 / auto.list.sort((p, q) => p - q)[auto.list.length >> 1], set = (v) => { post.Q.pixelRatio = clamp(v, auto.base * .55, auto.base); resize(); }; auto.t = auto.list.length = 0; auto.good = rate > 57 ? auto.good + 1 : 0;
+  if (rate < 50 && post.Q.pixelRatio > auto.base * .55) { if (auto.rose) auto.tries--; auto.rose = false; set(post.Q.pixelRatio * clamp(Math.sqrt(rate / 60), .7, .92)); }
+  else if (auto.good > 12) { auto.good = 0; auto.rose = false; if (auto.tries > 0 && post.Q.pixelRatio < auto.base) { auto.rose = true; set(post.Q.pixelRatio * 1.1); } }
 }
 ui.buildPanel(post, { get auto() { return auto.on; }, resolution(v) { auto.on = v === 0; post.Q.pixelRatio = v || auto.base; resize(); } });
 // The mouse turns the camera while driving. A click locks the pointer where the browser allows it; without the lock it still works.
@@ -151,15 +175,19 @@ function resize() { post.resize(innerWidth, innerHeight); } addEventListener('re
 
 let last = performance.now();
 function frame(now) {
-  requestAnimationFrame(frame); const raw = (now - last) / 1000; last = now; const dt = clamp(raw, .001, .05); ui.pad(); fps = damp(fps, 1 / Math.max(raw, .001), 2, dt); step(dt); draw(dt); autoResolution(raw);
+  requestAnimationFrame(frame); const raw = (now - last) / 1000; last = now; const dt = clamp(raw, .001, .05); ui.pad(); fps = damp(fps, 1 / Math.max(raw, .001), 2, dt); step(dt); draw(dt); background(raw); autoResolution(raw);
   if (perf && now - perfT > 400) { perfT = now; const rows = Object.entries(post.stats), sum = rows.reduce((a, [, s]) => a + s.avg, 0); ui.perf(`${fps.toFixed(0)} fps, ${renderer.info.render.calls} draws, ${(renderer.info.render.triangles / 1e6).toFixed(1)}M triangles\n${rows.map(([k, s]) => k.padEnd(20) + s.avg.toFixed(2).padStart(7) + ' ms').join('\n')}\n${'all passes'.padEnd(20)}${sum.toFixed(2).padStart(7)} ms`); }
 }
 
 resize(); player.place(START + 20, 2.5); rivals.forEach((r) => { r.place(START, 0); r.root.visible = false; }); chase.snap(player); car.root.updateMatrixWorld(true); carPos.set(player.x, player.y + .95, player.z);
-applyMode({ night: params.has('night'), rain: params.has('rain') }); if (params.has('day')) applyMode({ time: 'day' }); setState('menu', INTRO); step(.001, { steer: 0, throttle: 0, brake: 0, handbrake: false }); draw(1 / 60); ui.loaded();
+applyMode({ night: params.has('night'), rain: params.has('rain') }); if (params.has('day')) applyMode({ time: 'day' }); setState('menu', INTRO); step(.001, { steer: 0, throttle: 0, brake: 0, handbrake: false });
+// Before the first picture: compile every shader side by side and send the whole world to the graphics card, so nothing is left to load on the road.
+renderer.debug.checkShaderErrors = manual; post.warm(); { const load = warmer.warm(warmer.meshesIn(scene), light.litFor(want), { all: true, step: 24, also: post.precompile(), onStep: ui.progress });
+  for (let stop = performance.now() + 30; ;) { const r = load.next(); if (r.done) break; if (r.value === WAIT || performance.now() > stop) { await new Promise((q) => setTimeout(q, 0)); stop = performance.now() + 30; } } }
+post.rehearse(); draw(1 / 60); queueWork(); loaded = true; ui.loaded();
 
 // Hooks for tests and screenshots.
-window.__game = { THREE, pickCar, pickPaint, wearCar, renderer, scene, camera, world, light, post, player, rivals, race, chase, photo, ui, car, cockpit, parts, audio, step, draw, startRace, startFree, applyMode, setState, rain, simulate, get state() { return state; },
+window.__game = { THREE, pickCar, pickPaint, wearCar, renderer, scene, camera, world, light, post, player, rivals, race, chase, photo, ui, car, cockpit, parts, audio, step, draw, startRace, startFree, applyMode, askMode, warmer, background, setState, rain, simulate, get state() { return state; },
   // Put the car on the road at distance s and speed v, as if it had been driving there.
   pose(s, v = 0, { d = 2.6, steer = 0, mode = 0 } = {}) { race.on = false; state = 'drive'; ui.state('drive'); rivals.forEach((r) => { r.root.visible = false; }); chase.mode = mode; player.place(s, d, v); chase.snap(player); post.cut(); },
   frames(n, dt = 1 / 60, inp = {}) { for (let i = 0; i < n; i++) { step(dt, { steer: 0, throttle: 0, brake: 0, handbrake: false, ...inp }); if (i >= n - 3) draw(dt); } } };

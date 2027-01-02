@@ -5,8 +5,9 @@
 // and its edge gets a small bevel that catches the light.
 import * as THREE from 'three';
 import { curve, lerp, smooth } from './util.js';
-import { airfoil, bakeBody, box2, bspline, caliperGeometry, carMaterials, facing, filterTris, inset, lathe, loftMirror, mat4, Parts, rbox, tube, wheelParts, wrapBar, wrapTail } from './carkit.js';
+import { airfoil, bakeBody, box2, bspline, caliperGeometry, carMaterials, facing, filterTris, inset, lathe, loft, loftMirror, mat4, Parts, rbox, tube, wheelParts, wrapBar, wrapTail } from './carkit.js';
 import { buildModel, MODELS as NEW } from './cars.js';
+import { finish } from './warm.js';
 
 const WHEEL_R = 0.345;
 const FRONT_Z = 1.34, REAR_Z = -1.31;
@@ -167,10 +168,10 @@ vec4 livery(vec3 p, float roof){ return vec4(0.); }
 `;
 
 // ---- Shared geometry, built once per detail level ------------------------------------
-function gtGeometry(detail) {
+function* gtGeometry(detail) {
   const n = detail ? 300 : 90, cols = detail ? 72 : 24, rows = bodyStations(n);
-  const body = loftMirror(rows, cols, bodyPoint), coarse = detail ? loftMirror(bodyStations(200), 44, bodyPoint) : body; // parts are placed on the coarse one: fewer triangles to search
-  const baked = detail ? bakeBody(body, rows.length, cols, relief) : null;
+  const body = yield* loft(rows, cols, bodyPoint), coarse = detail ? loftMirror(bodyStations(200), 44, bodyPoint) : body; // parts are placed on the coarse one: fewer triangles to search
+  yield; const baked = detail ? yield* bakeBody(body, rows.length, cols, relief) : null; yield;
   const zs = Array.from({ length: detail ? 140 : 40 }, (_, i) => lerp(.95, -1.62, i / (detail ? 139 : 39)));
   const canopy = loftMirror(zs, detail ? 56 : 20, (z, t) => canopyPoint(z, t));
 
@@ -208,6 +209,7 @@ function gtGeometry(detail) {
   });
   P.add('black', rbox(1.5, .02, 4.0, .01), mat4(0, .15, 0));
 
+  yield;
   // Front: mesh grille, side intakes with slats, splitter.
   const grille = new THREE.PlaneGeometry(.84, .17); for (let i = 0; i < 4; i++) grille.attributes.uv.setXY(i, grille.attributes.uv.getX(i) * 9, grille.attributes.uv.getY(i) * 1.8);
   P.add('mesh', grille, mat4(0, .265, 2.225));
@@ -221,6 +223,7 @@ function gtGeometry(detail) {
   P.add('carbon', lipG, mat4(0, .125, 0));
   both((sx) => P.add('carbon', rbox(.10, .022, 1.75, .008), mat4(sx * .915, .135, .02)));
 
+  yield;
   // Hood vents, side intakes and engine louvres: slats set below the cut openings.
   both((sx) => {
     for (let i = 0; i < 6; i++) { const z = 1.18 + i * .048, h = hit([sx * .285, 2, z], [0, -1, 0]); P.add('trim', rbox(.27, .006, .046, .002), mat4(sx * .285, h.p.y - .022, z, -.55)); }
@@ -241,6 +244,7 @@ function gtGeometry(detail) {
     const m = new THREE.ShapeGeometry(s, 10); m.scale(.86, .80, 1); P.add('black', m, mat4(0, canopyTop(-.28) - .004, -.277));
   }
 
+  yield;
   // Headlamps: housing, ring, projector lens and a daytime strip behind a clear cover.
   both((sx) => {
     for (const [x, y] of [[.60, .535], [.715, .565]]) {
@@ -256,6 +260,7 @@ function gtGeometry(detail) {
     H.add('black', rbox(.34, .005, .28), mat4(sx * .645, .475, b.p.z - .15, 0, sx * .5)); H.add('black', rbox(.34, .13, .01), mat4(sx * .645, .532, b.p.z - .19, 0, sx * .5, sx * .24));
   });
 
+  yield;
   // Tail lamps: raised rim, recessed faceted reflector and a glowing ring partway down.
   both((sx) => {
     for (const x of [.735, .535]) {
@@ -286,6 +291,7 @@ function gtGeometry(detail) {
     P.add('black', new THREE.CircleGeometry(.044, 24), mat4(sx * .105, .405, low - .034, 0, PI));
   });
 
+  yield;
   // Rear wing on two struts.
   const wy = 1.20, wz = -1.86;
   P.add('carbon', airfoil(.31, 1.62, .034), mat4(0, wy, wz));
@@ -324,6 +330,7 @@ function gtGeometry(detail) {
     both((sx) => { P.add('chrome', new THREE.TorusGeometry(.0555, .0035, 8, 40), mat4(sx * .105, .405, low - .064)); P.add('carbon', rbox(.006, .070, .30, .002), mat4(sx * .958, .168, -.72)); for (const z of [.55, -.45]) P.add('steel', new THREE.CylinderGeometry(.008, .008, .012, 6).rotateZ(PI / 2), mat4(sx * .966, .136, z)); });
   }
 
+  yield;
   // Simple interior, just visible through the glass.
   both((sx) => { P.add('trim', rbox(.44, .55, .14, .05, 3), mat4(sx * .32, .74, -.42, -.28)); P.add('trim', rbox(.44, .12, .46, .05, 3), mat4(sx * .32, .50, -.14)); });
   P.add('trim', rbox(1.2, .14, .35, .05, 3), mat4(0, .74, .50, .15));
@@ -342,21 +349,21 @@ const GT = {
 };
 export const MODELS = { gt: GT, ...NEW };
 const cache = new Map();
-function geometry(spec, detail) { const k = spec.id + detail; if (!cache.has(k)) cache.set(k, spec.build ? spec.build(detail) : buildModel(spec, detail)); return cache.get(k); }
+function* geometry(spec, detail) { const k = spec.id + detail; if (!cache.has(k)) cache.set(k, yield* spec.build ? spec.build(detail) : buildModel(spec, detail)); return cache.get(k); }
 
 // One finished car: a shell that rides on the springs and wheels that stay on the road.
-function variant(spec, color, detail) {
-  const g = geometry(spec, detail), mats = carMaterials(spec, color, detail, g.baked), shell = new THREE.Group(), running = new THREE.Group();
+function* variant(spec, color, detail) {
+  const g = yield* geometry(spec, detail); yield; const mats = carMaterials(spec, color, detail, g.baked), shell = new THREE.Group(), running = new THREE.Group();
   const mesh = (geo, m, name, shadow = true) => { const o = new THREE.Mesh(geo, m); o.name = name; o.castShadow = shadow; o.receiveShadow = true; shell.add(o); return o; };
   const body = mesh(g.body, mats.paint, 'body');
   if (g.inner) mesh(g.inner, mats.inner, 'inner', false);
   mesh(g.canopy, mats.canopy, 'canopy');
   mesh(g.canopy, mats.glass, 'glass', false);
   if (g.headGlass) mesh(g.headGlass, mats.headGlass, 'headGlass', false);
-  for (const P of [g.P, g.T, g.H]) P.build(mats, shell);
+  for (const P of [g.P, g.T, g.H]) { yield; P.build(mats, shell); }
   const wheels = [], k = spec.rim / .255;
   for (const sx of [1, -1]) for (const rear of [false, true]) {
-    const pivot = new THREE.Group(), spin = new THREE.Group();
+    yield; const pivot = new THREE.Group(), spin = new THREE.Group();
     pivot.position.set(sx * spec.track[rear ? 1 : 0], spec.wheelR, rear ? spec.rearZ : spec.frontZ);
     wheelParts(spec, sx, rear, detail).build(mats, spin);
     const cal = new THREE.Mesh(detail ? caliperGeometry() : new THREE.TorusGeometry(.165, .03, 6, 10, .9).scale(1, 1, 1.3), mats.caliper); cal.castShadow = cal.receiveShadow = true;
@@ -367,13 +374,19 @@ function variant(spec, color, detail) {
   return { spec, shell, running, body, wheels, mats, color };
 }
 
-// The car object stays the same for its whole life; use() puts another model on it, built the first time it is asked for.
+// The car object stays the same for its whole life; use() puts another model on it. build() makes one
+// in small steps ahead of time; if nobody did, use() makes it on the spot.
 export function createCar({ model = 'gt', color, detail = true } = {}) {
   const root = new THREE.Group(), chassis = new THREE.Group(), made = {}, car = { root, chassis, onBuild: null }; root.add(chassis);
   car.use = (id, paint) => {
-    const spec = MODELS[id] ?? GT; let v = made[spec.id]; const fresh = !v; v ??= made[spec.id] = variant(spec, paint ?? spec.paints[0], detail);
+    const spec = MODELS[id] ?? GT, v = made[spec.id] ?? finish(car.build(spec.id, paint));
     for (const o of Object.values(made)) o.shell.visible = o.running.visible = o === v;
-    if (fresh) { chassis.add(v.shell); root.add(v.running); } Object.assign(car, v); if (paint !== undefined) car.paint(paint); if (fresh) car.onBuild?.(v); return car;
+    Object.assign(car, v); if (paint !== undefined) car.paint(paint); return car;
+  };
+  // onBuild may be a generator too: it does what the rest of the game needs for a new model.
+  car.build = function* (id, paint) {
+    const spec = MODELS[id] ?? GT; if (made[spec.id]) return made[spec.id]; const v = yield* variant(spec, paint ?? spec.paints[0], detail); if (made[spec.id]) return made[spec.id];
+    v.shell.visible = v.running.visible = false; chassis.add(v.shell); root.add(v.running); if (car.onBuild) yield* car.onBuild({ ...v, root, chassis }); return (made[spec.id] = v);
   };
   car.has = (id) => id in made;
   car.paint = (c) => { car.color = made[car.spec.id].color = c; for (const k of ['paint', 'canopy', 'plainPaint']) car.mats[k].color.set(c); };

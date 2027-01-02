@@ -47,7 +47,7 @@ export function createPipeline(renderer, scene, camera, world, light, opts = {})
       for (int i = 0; i < 12; i++) { float f = (float(i) + .5) / 12., a = a0 + float(i) * 2.39996; vec2 q = vUv + vec2(cos(a) * uPx.x / uPx.y, sin(a)) * rp * f; vec3 v = viewAt(q, rawZ(q)) - P; float vv = dot(v, v); s += max(dot(v, N) - .012 + P.z * .0012, 0.) / (sqrt(vv) + .02) * max(1. - vv / (R * R), 0.); }
       gl_FragColor = vec4(clamp(1. - s / 12. * 2.3, 0., 1.)); }`, { ...common, uPx: px(), uProj: { value: 1 } });
   M.aoBlur = fs(`${DEPTH} uniform sampler2D tIn; uniform vec2 uPx; void main(){ float z = linZ(rawZ(vUv)), s = 0., w = 0.; for (int y = -2; y < 2; y++) for (int x = -2; x < 2; x++) { vec2 q = vUv + (vec2(x, y) + .5) * uPx; float k = max(0., 1. - abs(linZ(rawZ(q)) - z) * 4. / (.3 + z * .02)) + 1e-3; s += texture2D(tIn, q).r * k; w += k; } gl_FragColor = vec4(s / w); }`, { ...common, tIn: tex(T.ao), uPx: px() });
-  // Light shafts: 24 steps from the camera to the surface, through slow moving noise.
+  // Light shafts: 16 steps from the camera to the surface, through slow moving noise.
   const NL = light.count;
   M.ray = fs(`#define NL ${NL}
     ${DEPTH}
@@ -57,8 +57,8 @@ export function createPipeline(renderer, scene, camera, world, light, opts = {})
       return uHaze * (.35 + 1.3 * smoothstep(.25, .75, n)) * exp(-max(p.y - uCam.y, 0.) * .05) + uMist * smoothstep(.30, .80, m * .7 + n * .45) * exp(-max(p.y - uFloor, 0.) * .62); }
     void main(){
       vec3 W = worldAt(vUv, rawZ(vUv)), D = W - uCam; float L = length(D), far = min(L, mix(130., 75., uLamps)); D /= L; vec3 sum = vec3(0.); float tr = 1.; float j = ign(gl_FragCoord.xy + mod(uFrame, 8.) * 5.588), g = dot(D, uSunDir), sunPh = .18 + 1.1 * pow(max(g, 0.), 6.), prev = 0.;
-      for (int i = 0; i < 24; i++) {
-        float f = (float(i) + j) / 24., t = far * f * mix(.35, 1., f), dt = far / 24. * (.35 + 1.3 * f); vec3 p = uCam + D * t; float dn = density(p) * dt; vec3 add = uAir * dn; tr *= exp(-dn * 1.15);
+      for (int i = 0; i < 16; i++) {
+        float f = (float(i) + j) / 16., t = far * f * mix(.35, 1., f), dt = far / 16. * (.35 + 1.3 * f); vec3 p = uCam + D * t; float dn = density(p) * dt; vec3 add = uAir * dn; tr *= exp(-dn * 1.15);
         if (dot(uSunC, uSunC) > 1e-4) { vec4 s = uShadowM * vec4(p, 1.); vec2 e = abs(s.xy - .5); float lit = max(e.x, e.y) > .5 ? .55 : step(s.z - .0008, unpack(texture2D(tShadow, s.xy))); add += uSunC * lit * sunPh * dn; }
         if (uLamps > .5) for (int k = 0; k < NL; k++) { vec3 v = p - uLPos[k].xyz; float r2 = dot(v, v), r = sqrt(r2); vec3 n = v / max(r, .01); float c = dot(n, uLDir[k]), a;
           if (uLPos[k].w > 1.5) a = smoothstep(.915, .985, c) / (1. + r2 * .05) * smoothstep(60., 20., r) * .05 * (1. + 2. * pow(max(dot(D, -uLDir[k]), 0.), 4.));
@@ -96,18 +96,22 @@ export function createPipeline(renderer, scene, camera, world, light, opts = {})
       gl_FragColor = vec4(clamp(c, 0., 1.), 1.); }`, { tIn: tex(T.a), tBloom: tex(upT[0]), uBloom: { value: 0 }, uExposure: { value: 1 }, uContrast: { value: 1 }, uTeal: { value: 0 }, uOrange: { value: 0 }, uSat: { value: 1 }, uVig: { value: 0 }, uGrain: { value: 0 }, uTime: shared.uTime, uTone: { value: 0 }, uGrade: { value: 1 }, uAspect: { value: 1 } });
 
   // Velocity stand-ins: one merged body and four merged wheels per car.
-  const velScene = new THREE.Scene(), movers = []; velScene.matrixWorldAutoUpdate = false;
+  const velScene = new THREE.Scene(), movers = [], casters = [], shade = new THREE.MeshBasicMaterial(); velScene.matrixWorldAutoUpdate = false;
   const bare = (g) => { const o = new THREE.BufferGeometry(), s = g.index ? g.toNonIndexed() : g; o.setAttribute('position', s.attributes.position); return o; }, cache = new Map();
   const merged = (group, key) => { if (cache.has(key)) return cache.get(key); const inv = new THREE.Matrix4().copy(group.matrixWorld).invert(), l = []; group.traverse((o) => { if (o.isMesh && !o.userData.noVel) l.push(bare(o.geometry).applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld))); }); const g = mergeGeometries(l.map((x) => x)); cache.set(key, g); return g; };
-  function addCar(car, { player = false } = {}) { // called once for every model the car object can wear
-    car.root.updateMatrixWorld(true); const { shell, wheels, spec } = car, kind = spec.id + (player ? 'p' : 'a');
+  function* addCar(car, { player = false } = {}) { // called once for every model the car object can wear
+    listed = false; car.root.updateMatrixWorld(true); const { shell, wheels, spec } = car, kind = spec.id + (player ? 'p' : 'a');
     const put = (group, wheel, key) => {
       const mat = new THREE.ShaderMaterial({ side: THREE.DoubleSide, depthTest: false, depthWrite: false, uniforms: { uVP: V.cur, uPrevVP: player ? V.cur : V.prev, uM: { value: new THREE.Matrix4() }, uPM: { value: new THREE.Matrix4() }, uMask: { value: player ? 1 : 0 }, tDepth: common.tDepth, uRes: V.res, uNF: common.uNF },
         vertexShader: 'uniform mat4 uVP, uPrevVP, uM, uPM; varying vec4 a, b; void main(){ a = uVP * uM * vec4(position, 1.); b = uPrevVP * uPM * vec4(position, 1.); gl_Position = a; }',
         fragmentShader: 'uniform sampler2D tDepth; uniform vec2 uRes, uNF; uniform float uMask; varying vec4 a, b; float lz(float d){ return uNF.x * uNF.y / (uNF.y - d * (uNF.y - uNF.x)); } void main(){ float z = lz(texture2D(tDepth, gl_FragCoord.xy / uRes).x); if (lz(gl_FragCoord.z) > z + .03 + z * .004) discard; gl_FragColor = vec4((a.xy / a.w - b.xy / b.w) * .5, uMask, 1.); }' });
       const mesh = new THREE.Mesh(merged(group, kind + key), mat); mesh.frustumCulled = false; mesh.matrixAutoUpdate = false; velScene.add(mesh); movers.push({ group, wheel, player, mat, car, shell, mesh, last: null, lastSpin: 0 });
     };
-    put(shell, null, 'body'); wheels.forEach((w, i) => put(w.spin, w, 'w' + i));
+    // Shadows come from the same merged shapes at the rivals' level of detail: five meshes a car instead of up to eighty.
+    const real = [], stand = []; for (const o of [shell, car.running]) o.traverse((m) => { if (m.isMesh && m.castShadow && !m.userData.noVel) real.push(m); });
+    for (const [group, key] of [[shell, 'body'], ...wheels.map((w, i) => [w.spin, 'w' + i])]) { const g = player ? cache.get(spec.id + 'a' + key) : merged(group, kind + key); if (!g) break; const m = new THREE.Mesh(g, shade); m.castShadow = true; m.visible = false; m.userData.noVel = m.userData.stand = true; stand.push([group, m]); yield; }
+    if (stand.length === 5) { for (const [group, m] of stand) group.add(m); for (const m of real) { m.castShadow = false; m.userData.casts = player; } casters.push({ real, stand: stand.map((x) => x[1]), player, full: false }); }
+    yield; put(shell, null, 'body'); for (let i = 0; i < 4; i++) { yield; put(wheels[i].spin, wheels[i], 'w' + i); }
   }
   const V = { cur: { value: new THREE.Matrix4() }, prev: { value: new THREE.Matrix4() }, res: { value: new THREE.Vector2() } }, tmpM = new THREE.Matrix4();
   function syncMovers(scale) {
@@ -122,7 +126,7 @@ export function createPipeline(renderer, scene, camera, world, light, opts = {})
   }
 
   // The car's own view of the world, used for its paint.
-  const cubeRT = new THREE.WebGLCubeRenderTarget(128, { type: HF, generateMipmaps: false }), cube = new THREE.CubeCamera(.3, 2600, cubeRT); let face = 0, cubeWarm = false;
+  const cubeRT = new THREE.WebGLCubeRenderTarget(128, { type: HF, generateMipmaps: false }), cube = new THREE.CubeCamera(.3, 2600, cubeRT); let face = 0, cubeWarm = false, rush = 0;
   cube.coordinateSystem = renderer.coordinateSystem; cube.updateCoordinateSystem();
   const showFor = (list, v) => list.forEach((o) => { if (v) { o.visible = o.userData.vis; } else { o.userData.vis = o.visible; o.visible = false; } });
   const noRefl = [], noCube = []; // extra objects hidden in those passes (rain, contact shadows)
@@ -130,6 +134,13 @@ export function createPipeline(renderer, scene, camera, world, light, opts = {})
     cube.position.copy(pos); cube.updateMatrixWorld(true); const h = [...hideCars, ...world.hide.cube, ...noCube], on = reflection.uReflOn.value; showFor(h, false); reflection.uReflOn.value = 0;
     for (let i = 0; i < n; i++) { renderer.setRenderTarget(cubeRT, face); renderer.render(scene, cube.children[face]); face = (face + 1) % 6; if (face === 0) { cubeRT.texture.needsPMREMUpdate = true; cubeWarm = true; } }
     reflection.uReflOn.value = on; showFor(h, true);
+  }
+
+  // Things that would be a couple of pixels wide in the mirror are left out of it, unless they glow.
+  const small = [], sm = new THREE.Vector3(); let listed = false;
+  function tooSmall(eye, k) {
+    if (!listed) { listed = true; small.length = 0; scene.traverse((o) => { if (!o.isMesh || !o.frustumCulled || o.userData.stand || (o.material.emissive && o.material.emissive.getHex())) return; if (o.isInstancedMesh && !o.boundingSphere) o.computeBoundingSphere(); if (!o.geometry.boundingSphere) o.geometry.computeBoundingSphere(); small.push([o, o.boundingSphere ?? o.geometry.boundingSphere]); }); }
+    const out = []; for (const [o, b] of small) if (o.visible) { const e = o.matrixWorld.elements, r = b.radius * Math.max(Math.hypot(e[0], e[1], e[2]), Math.hypot(e[4], e[5], e[6]), Math.hypot(e[8], e[9], e[10])); if (r * k < 2.5 * (sm.copy(b.center).applyMatrix4(o.matrixWorld).distanceTo(eye) - r)) out.push(o); } return out;
   }
 
   // Mirror the camera in the road plane.
@@ -144,7 +155,7 @@ export function createPipeline(renderer, scene, camera, world, light, opts = {})
     // Oblique near plane, so nothing below the road leaks in.
     plane.setFromNormalAndCoplanarPoint(n, p0).applyMatrix4(mirror.matrixWorldInverse); clip.set(plane.normal.x, plane.normal.y, plane.normal.z, plane.constant); const pr = mirror.projectionMatrix, e = pr.elements;
     q4.set((Math.sign(clip.x) + e[8]) / e[0], (Math.sign(clip.y) + e[9]) / e[5], -1, (1 + e[10]) / e[14]); clip.multiplyScalar(2 / clip.dot(q4)); e[2] = clip.x; e[6] = clip.y; e[10] = clip.z + 1 - .003; e[14] = clip.w; mirror.projectionMatrixInverse.copy(pr).invert();
-    const h = [...world.hide.reflection, ...noRefl]; showFor(h, false); renderer.setRenderTarget(T.refl); renderer.render(scene, mirror); showFor(h, true);
+    const h = [...world.hide.reflection, ...noRefl]; showFor(h, false); const dust = tooSmall(v1, T.refl.height / 2 / Math.tan(camera.fov * Math.PI / 360)); for (const o of dust) o.visible = false; renderer.setRenderTarget(T.refl); renderer.render(scene, mirror); for (const o of dust) o.visible = true; showFor(h, true);
   }
 
   function resize(w, hh) {
@@ -171,7 +182,15 @@ export function createPipeline(renderer, scene, camera, world, light, opts = {})
   const api = {
     set, flags, T, Q, stats, resize, addCar, noRefl, noCube, cubeRT, hasTimer: !!ext, draw, M,
     get timing() { return timing; }, startTiming(s = false) { timing = true; sync = s; for (const k in stats) delete stats[k]; }, stopTiming() { timing = false; },
-    warm(pos, cars) { drawCube(pos, cars, 6); }, cut() { first = true; },
+    // The world just changed colour: refresh all six sides of the paint's surroundings over the next three frames.
+    warm() { rush = 3; },
+    // Start compiling every full-screen shader; returns the new programs.
+    precompile() {
+      renderer.initRenderTarget(cubeRT); cubeRT.texture.needsPMREMUpdate = true; const list = renderer.info.programs, n = list.length, none = new THREE.Scene(), go = (rt, sc, cam, l) => { renderer.setRenderTarget(rt); renderer.compile({ traverseVisible() {}, traverse: (fn) => l.forEach(fn) }, cam, sc); renderer.setRenderTarget(null); };
+      const on = (m) => new THREE.Mesh(tri.geometry, m); go(T.a, none, fsCam, Object.values(M).filter((m) => m !== M.final).map(on)); go(null, none, fsCam, [on(M.final)]); go(T.vel, velScene, camera, movers.slice(0, 1).map((m) => m.mesh)); return list.slice(n);
+    },
+    rehearse() { draw(M.blur, T.b); renderer.setRenderTarget(T.vel); renderer.render(velScene, camera); renderer.setRenderTarget(null); },
+    cut() { first = true; },
     // f: road frame under the car, carPos: where the paint looks from, dt: seconds since the last frame.
     render({ f, carPos, hideCars, dt }) {
       if (ext && timing && !sync) collect();
@@ -181,8 +200,10 @@ export function createPipeline(renderer, scene, camera, world, light, opts = {})
       common.uInvVP.value.copy(V.cur.value).invert(); common.uInvP.value.copy(camera.projectionMatrixInverse); common.uCam.value.setFromMatrixPosition(camera.matrixWorld); common.uNF.value.set(camera.near, camera.far); common.uFrame.value++;
       renderer.shadowMap.autoUpdate = false;
       // Shadows are drawn during a render that sees nothing else, while every car is still visible.
-      pass('shadow map', () => { renderer.shadowMap.needsUpdate = true; world.sky.visible = false; renderer.setRenderTarget(tiny); renderer.render(scene, blind); world.sky.visible = true; });
-      pass('car cube map', () => drawCube(carPos, hideCars, cubeWarm ? Q.cubeEvery : 6));
+      pass('shadow map', () => { renderer.shadowMap.needsUpdate = true; world.sky.visible = false;
+        for (const c of casters) { const full = c.player && light.api.inside; if (full !== c.full) { c.full = full; for (const m of c.real) m.castShadow = full; } if (!full) for (const m of c.stand) m.visible = true; } // from the driver's seat the real, opened-up body is used
+        renderer.setRenderTarget(tiny); renderer.render(scene, blind); for (const c of casters) for (const m of c.stand) m.visible = false; world.sky.visible = true; });
+      pass('car cube map', () => drawCube(carPos, hideCars, !cubeWarm ? 6 : rush > 0 ? 2 : Q.cubeEvery)); rush--;
       reflection.uReflOn.value = wet ? 1 : 0; if (wet) pass('road mirror', () => drawReflection(f));
       pass('scene', () => { renderer.setRenderTarget(T.scene); renderer.render(scene, camera); });
       const scale = set.blur * clamp((1 / 60) / Math.max(dt, .004), .2, 2) * .5, blurOn = flags.blur && set.blur > 0 && flags.dof === 0;

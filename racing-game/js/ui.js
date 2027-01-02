@@ -21,6 +21,7 @@ export function createUI(on) {
     $('carStats').replaceChildren(...STATS.flatMap(([label, of]) => { const v = all.map(of), lo = Math.min(...v), hi = Math.max(...v), dt = document.createElement('dt'), dd = document.createElement('dd'), bar = document.createElement('i'); dt.textContent = label; bar.style.width = `${40 + 60 * (of(m) - lo) / (hi - lo)}%`; dd.append(bar); return [dt, dd]; }));
     const row = $('carPaints'), held = [...row.children].indexOf(document.activeElement); row.replaceChildren(...m.paints.map((c, i) => { const b = document.createElement('button'); b.style.background = `#${c.toString(16).padStart(6, '0')}`; b.setAttribute('aria-label', `Paint ${i + 1} of ${m.paints.length}`); b.setAttribute('aria-pressed', i === paint); b.onclick = () => on.paint(i); return b; })); if (held >= 0) row.children[Math.min(held, row.children.length - 1)].focus();
   };
+  ui.progress = (k) => { $('load').style.setProperty('--k', k); }; ui.waiting = (v) => document.body.classList.toggle('waiting', v);
   ui.building = (v) => $('garage').classList.toggle('building', v);
 
   // Gamepads. A DualSense reports the standard layout in current browsers; if one does not, only the controls that

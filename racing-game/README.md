@@ -48,6 +48,7 @@ PS5 and other standard controllers work (the menu lists the buttons), and touch 
 | `js/fx.js` | Nitro flames and trails, smoke, dust, sparks, skid marks, rain |
 | `js/light.js` | Sunset, night, day and rain; soft shadows; the nearest signs and lamps as real lights |
 | `js/post.js` | Every pass from the shadow map to the grade, and their timing |
+| `js/warm.js` | Makes shaders and cars ready in the background, so rain, a new car or a race starts without a pause |
 | `js/drive.js` | Car physics, rivals, collisions, cameras and mouse look |
 | `js/music.js` | The soundtrack in code: menu theme, two driving tracks, victory theme |
 | `js/main.js` | Start-up, race rules, frame loop |

@@ -62,15 +62,16 @@ export function createLighting(renderer, scene, world, poolSize = 8) {
   // Uniforms for the fog and rain shaders: every light as position, colour and kind (0 glow, 1 lamp, 2 beam).
   const N = poolSize + 3, volume = { uLPos: { value: Array.from({ length: N }, () => new THREE.Vector4()) }, uLCol: { value: Array.from({ length: N }, () => new THREE.Vector3()) }, uLDir: { value: Array.from({ length: N }, () => new THREE.Vector3(0, -1, 0)) } };
 
+  const recipe = (k, r) => ({ ...MODES[k], ...(r ? RAIN[k] : {}) }), lamps = (m) => m.lit > .6; // lamps and headlights cost nothing while they are off
   function setMode({ time: k = time, night: n, rain: r = rain > .5 }) {
-    if (n !== undefined) k = n ? 'night' : k === 'night' ? 'sunset' : k; time = k; n = night = k === 'night'; rain = r ? 1 : 0; const key = k; cur = { ...MODES[key], ...(r ? RAIN[key] : {}) };
+    if (n !== undefined) k = n ? 'night' : k === 'night' ? 'sunset' : k; time = k; n = night = k === 'night'; rain = r ? 1 : 0; const key = k; cur = recipe(key, r);
     shared.uNight.value = cur.night; shared.uLit.value = cur.lit; shared.uWet.value = rain; shared.uRain.value = rain;
     shared.uSunDir.value.set(...cur.sunDir).normalize(); shared.uSunCol.value.copy(cur.sun).multiplyScalar(Math.min(cur.sunI, 7) / 3); shared.uFogSun.value.copy(cur.fogSun);
     sky.uZenith.value = cur.zenith; sky.uHorizon.value = cur.horizon; sky.uGlow.value = cur.glow; sky.uAway.value = cur.away; sky.uCloud.value = cur.cloud; sky.uCloudLit.value = cur.cloudLit; sky.uCover.value = cur.cover;
     sun.color.copy(cur.sun); sun.intensity = cur.sunI; scene.fog.color.copy(cur.fog); scene.fog.density = cur.density;
     // Ambient light is the sky itself, without the sun disc: cool from above, warm from the sunset side.
     sky.uDisc.value = 0; skyScene.add(world.sky); const old = envRT; envRT = pm.fromScene(skyScene, 0, .1, 10); scene.environment = envRT.texture; scene.environmentIntensity = cur.env; old?.dispose(); scene.add(world.sky); sky.uDisc.value = cur.disc;
-    const on = cur.lit > .6; // lights cost nothing while they are off
+    const on = lamps(cur);
     for (const l of [...pool, ...beams, ...tails]) l.visible = on;
     world.lampGlow.emissiveIntensity = on ? 7 : 0; for (const m of world.signMats) m.emissiveIntensity = key === 'day' ? .9 : n ? 2.5 : r ? 2.1 : 1.5;
     return cur;
@@ -100,5 +101,5 @@ export function createLighting(renderer, scene, world, poolSize = 8) {
     volume.uLPos.value[poolSize + 2].set(jet.position.x, jet.position.y, jet.position.z, 0); volume.uLCol.value[poolSize + 2].set(.30, .55, 1).multiplyScalar(boost * 11); volume.uLDir.value[poolSize + 2].set(0, -1, 0);
     tails.forEach((l, i) => { const x = i ? spec.tail[0] : -spec.tail[0]; l.position.set(x, spec.tail[1], spec.tail[2]).applyMatrix4(m); l.target.position.set(x * 1.1, -.5, -4.1).applyMatrix4(m); l.target.updateMatrixWorld(); l.intensity = (braking ? 8 : 2.8) * (rain ? .6 : 1); });
   }
-  return { api, sun, pool, beams, tails, jet, get time() { return time; }, volume, setMode, update, get mode() { return cur; }, get night() { return night; }, get rain() { return rain > .5; }, count: N };
+  return { api, sun, pool, beams, tails, jet, get time() { return time; }, volume, setMode, update, litFor: ({ time: k, rain: r }) => lamps(recipe(k, r)), get mode() { return cur; }, get night() { return night; }, get rain() { return rain > .5; }, count: N };
 }
